@@ -1,0 +1,13 @@
+# go build . で作るバイナリ
+/hcq
+.DS_Store
+
+# ローカルの作業資料とツール設定
+/plans/
+/.claude/
+/.idea/
+
+# ローカルの環境変数
+.env
+.env.*
+!.env.example

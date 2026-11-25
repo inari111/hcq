@@ -1,0 +1,247 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/inari111/hcq/internal/deliver"
+	"github.com/inari111/hcq/internal/hc"
+	"github.com/inari111/hcq/internal/overview"
+	"github.com/inari111/hcq/internal/queue"
+	"github.com/inari111/hcq/internal/request"
+)
+
+const reqUsage = `hcq req - 進行中の依頼（司令塔に頼んだこと）を記録する
+
+使い方:
+  hcq req add  --org <org> --title "<1 行>" [--summary "…"] [--plan <md のパス>]   id を出す
+  hcq req set  <id> --org <org> [--state working|waiting|done|dropped] [--note "…"] [--plan <パス>] [--title …] [--summary …]
+  hcq req done <id> --org <org> [--note "…"]          set --state done と同じ
+  hcq req link <id> <キューの項目の id> --org <org>     キューの項目を依頼に紐づける（記録は依頼の側に持つ）
+  hcq req ls   --org <org> [--all] [--json]            既定は終わっていない依頼と、閉じたことを司令塔に知らせられていない依頼。hc から子の状態を読んで添える
+  hcq req redeliver [<id>] --org <org>               閉じたことを司令塔に知らせられなかった依頼を送り直す（id が無ければ org のすべて）
+
+記録の場所: <HCQ_ROOT>/<org>/requests/<id>.json。requests ディレクトリが無い org ではエラーにする（作らない）
+子の紐づけ: 子を起こすときに hc run --label hcq.req=<id> を付ける
+`
+
+// hcClient は req ls が子の状態を読む hc。テストでは偽物に差し替える
+var hcClient hc.Client = hc.CLI{}
+
+// reqSender は req redeliver が司令塔に送る hc send。テストでは偽物に差し替える
+var reqSender request.Sender = deliver.HC{}
+
+func cmdReq(args []string) error {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+		fmt.Print(reqUsage)
+		return nil
+	}
+	sub, rest := args[0], args[1:]
+	switch sub {
+	case "add":
+		return cmdReqAdd(rest)
+	case "set", "done":
+		return cmdReqSet(sub, rest)
+	case "link":
+		return cmdReqLink(rest)
+	case "ls":
+		return cmdReqLs(rest)
+	case "redeliver":
+		return cmdReqRedeliver(rest)
+	}
+	return fmt.Errorf("hcq req %s は無い\n\n%s", sub, reqUsage)
+}
+
+// requests は org の依頼の Store と、org の Registry を返す
+func (w *where) requests() (*request.Store, *queue.Registry, string, error) {
+	reg, org, err := w.resolve()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	dir, err := reg.RequestsDir(org)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	st, err := request.Open(dir, org)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	return st, reg, org, nil
+}
+
+func cmdReqAdd(args []string) error {
+	fs, w := newFlags("req add")
+	var in request.AddInput
+	fs.StringVar(&in.Title, "title", "", "依頼の題（ユーザーの言葉で 1 行）。必須")
+	fs.StringVar(&in.Summary, "summary", "", "要約")
+	fs.StringVar(&in.Plan, "plan", "", "プランの md のパス（絶対パスにして持つ）")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	st, _, _, err := w.requests()
+	if err != nil {
+		return err
+	}
+	r, err := st.Add(in)
+	if err != nil {
+		return err
+	}
+	fmt.Println(r.ID)
+	return nil
+}
+
+func cmdReqSet(sub string, args []string) error {
+	fs, w := newFlags("req " + sub)
+	var in request.SetInput
+	if sub == "set" {
+		fs.StringVar(&in.State, "state", "", "状態: "+strings.Join(request.States(), " / "))
+		fs.StringVar(&in.Plan, "plan", "", "プランの md のパス")
+		fs.StringVar(&in.Title, "title", "", "題を直す")
+		fs.StringVar(&in.Summary, "summary", "", "要約を直す")
+	}
+	fs.StringVar(&in.Note, "note", "", "メモを 1 行足す")
+	id, err := oneID(fs, args)
+	if err != nil {
+		return err
+	}
+	if sub == "done" {
+		in.State = request.StateDone
+	}
+	st, _, _, err := w.requests()
+	if err != nil {
+		return err
+	}
+	r, err := st.Set(id, in)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s  %s  %s\n", r.ID, r.State, r.Title)
+	return nil
+}
+
+func cmdReqLink(args []string) error {
+	fs, w := newFlags("req link")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 2 {
+		return errors.New("依頼の id とキューの項目の id を指定する（hcq req link <id> <項目の id>）")
+	}
+	st, reg, org, err := w.requests()
+	if err != nil {
+		return err
+	}
+	// 項目がその org のキューにあることを確かめる
+	q, err := reg.Store(org)
+	if err != nil {
+		return err
+	}
+	if _, _, err := q.Get(pos[1]); err != nil {
+		return fmt.Errorf("項目 %s: %w", pos[1], err)
+	}
+	r, err := st.LinkItem(pos[0], pos[1])
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s に紐づけた（項目 %d 件）\n", r.ID, len(r.Items))
+	return nil
+}
+
+func cmdReqLs(args []string) error {
+	fs, w := newFlags("req ls")
+	all := fs.Bool("all", false, "done / dropped も出す")
+	asJSON := fs.Bool("json", false, "JSON で出す")
+	if _, err := parse(fs, args); err != nil {
+		return err
+	}
+	_, reg, org, err := w.requests()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	src := &overview.Source{Queues: reg, HC: hcClient}
+	b, err := src.LoadRequests(ctx, org, *all)
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(b)
+	}
+	for _, v := range b.Requests {
+		fmt.Printf("%s  %s  %s  （%s に更新）\n", v.ID, v.ViewLabel, v.Title, v.UpdatedAt.Local().Format("01/02 15:04"))
+		switch {
+		case b.HCError != "":
+			fmt.Println("    子: （hc から読めない）")
+		case !v.Active():
+		case len(v.Children) == 0:
+			fmt.Println("    子: なし")
+		default:
+			for _, c := range v.Children {
+				if c.Title != "" {
+					fmt.Printf("    子 %s  %s  %s\n", c.Label(), childState(c), c.Title)
+				} else {
+					fmt.Printf("    子 %s  %s\n", c.Label(), childState(c))
+				}
+			}
+		}
+		if v.UserTurn > 0 {
+			fmt.Printf("    判断待ち %d 件\n", v.UserTurn)
+		}
+		if v.Undelivered() {
+			fmt.Printf("    閉じたことを司令塔に知らせられていない: %s\n", v.Delivery.Error)
+		}
+	}
+	for _, c := range b.Unlinked {
+		fmt.Printf("依頼に紐づかない子: %s  %s\n", c.Label(), childState(c))
+	}
+	if b.HCError != "" {
+		fmt.Printf("hc から読めない: %s\n", b.HCError)
+	}
+	return nil
+}
+
+func cmdReqRedeliver(args []string) error {
+	fs, w := newFlags("req redeliver")
+	pos, err := parse(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 {
+		return errors.New("id は 1 つまで（hcq req redeliver [<id>]）")
+	}
+	st, _, _, err := w.requests()
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
+	if len(pos) == 1 {
+		r, err := st.Redeliver(ctx, reqSender, pos[0])
+		if err != nil {
+			return err
+		}
+		fmt.Println(r.Delivery.State, r.Delivery.Error)
+		return nil
+	}
+	left, err := st.RedeliverAll(ctx, reqSender)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("届いていないもの: %d 件\n", left)
+	return nil
+}
+
+// childState は子の状態を 1 語で出す。終わっていれば finished、生きていれば status
+func childState(t hc.Terminal) string {
+	if !t.Live() {
+		return t.State
+	}
+	if t.Status == "" {
+		return "live"
+	}
+	return t.Status
+}

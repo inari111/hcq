@@ -1,0 +1,217 @@
+package queue
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+)
+
+// やり取りの発言の主
+const (
+	RoleUser  = "user"  // ユーザーが AI に返したコメント
+	RoleAgent = "agent" // AI（依頼元）の返事
+)
+
+// ボールの位置。open の項目だけに付く
+const (
+	TurnUser  = "user"  // ユーザーの番（回答か打ち返しを待っている）
+	TurnAgent = "agent" // AI の番（打ち返しへの返事を待っている）
+)
+
+// ThreadEntry はやり取りの 1 発言
+type ThreadEntry struct {
+	Role    string    `json:"role"`
+	Text    string    `json:"text"`
+	Via     string    `json:"via,omitempty"`     // user の発言: tui / web / cli
+	From    string    `json:"from,omitempty"`    // agent の発言: 返事をした terminal 名
+	Changed []string  `json:"changed,omitempty"` // agent の発言: 一緒に直した項目（summary / options など）
+	At      time.Time `json:"at"`
+}
+
+// threadFile はやり取りを 1 行 1 発言で追記するファイル。
+// item.json とは分けて置く。古いバイナリは item.json を構造体で読んで丸ごと書き戻すので、
+// item.json に足したフィールドは消されるが、別のファイルなら触られない
+const threadFile = "thread.jsonl"
+
+// turnOf はやり取りからボールの位置を導く。最後の発言が user なら AI の番、それ以外はユーザーの番
+func turnOf(status string, th []ThreadEntry) string {
+	if status != StatusOpen {
+		return ""
+	}
+	if n := len(th); n > 0 && th[n-1].Role == RoleUser {
+		return TurnAgent
+	}
+	return TurnUser
+}
+
+func (s *Store) readThread(id string) ([]ThreadEntry, error) {
+	dir, err := s.itemDir(id)
+	if err != nil {
+		return nil, err
+	}
+	b, err := os.ReadFile(filepath.Join(dir, threadFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var th []ThreadEntry
+	sc := bufio.NewScanner(bytes.NewReader(b))
+	sc.Buffer(make([]byte, 0, 64*1024), 16<<20)
+	for n := 1; sc.Scan(); n++ {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var e ThreadEntry
+		if err := json.Unmarshal(line, &e); err != nil {
+			return nil, fmt.Errorf("%s/%s の %d 行目: %w", id, threadFile, n, err)
+		}
+		th = append(th, e)
+	}
+	return th, sc.Err()
+}
+
+// appendThread は 1 発言を追記する。呼ぶ側は項目のロックを持っていること
+func (s *Store) appendThread(id string, e ThreadEntry) error {
+	dir, err := s.itemDir(id)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(filepath.Join(dir, threadFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(append(b, '\n')); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// Reply はユーザーのコメントを AI に返す。項目は open のまま、ボールは AI に移る。
+// 配達の状態は item.json の delivery に書く（古いバイナリもこのフィールドは消さない）
+func (s *Store) Reply(id, comment, via string) (Item, error) {
+	comment = strings.TrimSpace(comment)
+	if comment == "" {
+		return Item{}, errors.New("AI に返すコメントが空")
+	}
+	var out Item
+	err := s.update(id, func(it *Item) error {
+		if it.Status != StatusOpen {
+			return ErrAlreadyAnswered
+		}
+		e := ThreadEntry{Role: RoleUser, Text: comment, Via: via, At: s.Now()}
+		if err := s.appendThread(id, e); err != nil {
+			return err
+		}
+		it.Thread = append(it.Thread, e)
+		it.Turn = TurnAgent
+		it.SnoozeUntil = nil
+		state := DeliveryPending
+		if it.From == "" {
+			state = DeliveryNoTarget
+		}
+		it.Delivery = &Delivery{State: state, At: e.At}
+		out = *it
+		return nil
+	})
+	return out, err
+}
+
+// ReplyInput は AI の返事。ポインタと nil のスライスは「変えない」を表す
+type ReplyInput struct {
+	Message       string
+	From          string
+	Summary       *string
+	Options       []Option // 指定したら全部を差し替える
+	Recommend     string   // 推奨する選択肢の KEY。Options が無ければ今の選択肢の推奨だけを変える
+	Body          *string
+	EvidenceFiles []string // 足す
+	Links         []string // 指定したら全部を差し替える
+}
+
+// AgentReply は AI の返事を足し、必要なら項目を直す。ボールはユーザーに戻る
+func (s *Store) AgentReply(id string, in ReplyInput) (Item, error) {
+	in.Message = strings.TrimSpace(in.Message)
+	if in.Message == "" {
+		return Item{}, errors.New("返事（--message）が空")
+	}
+	var out Item
+	err := s.update(id, func(it *Item) error {
+		if it.Status != StatusOpen {
+			return fmt.Errorf("%w（状態: %s）。hcq get で回答を読む", ErrAlreadyAnswered, it.Status)
+		}
+		var changed []string
+		if in.Summary != nil {
+			it.Summary = *in.Summary
+			changed = append(changed, "summary")
+		}
+		opts := it.Options
+		if in.Options != nil {
+			opts = slices.Clone(in.Options)
+			changed = append(changed, "options")
+		}
+		if in.Recommend != "" || in.Options != nil {
+			if in.Recommend != "" && !slices.ContainsFunc(opts, func(o Option) bool { return o.Key == in.Recommend }) {
+				return fmt.Errorf("--recommend %q が選択肢に無い", in.Recommend)
+			}
+			opts = slices.Clone(opts)
+			for i := range opts {
+				opts[i].Recommended = opts[i].Key == in.Recommend
+			}
+			if in.Options == nil {
+				changed = append(changed, "recommend")
+			}
+		}
+		if err := validateOptions(it.Type, opts); err != nil {
+			return err
+		}
+		it.Options = opts
+		if in.Links != nil {
+			it.Links = in.Links
+			changed = append(changed, "links")
+		}
+		dir, err := s.itemDir(id)
+		if err != nil {
+			return err
+		}
+		if len(in.EvidenceFiles) > 0 {
+			names, err := copyEvidence(filepath.Join(dir, "evidence"), in.EvidenceFiles, it.Evidence)
+			if err != nil {
+				return err
+			}
+			it.Evidence = append(it.Evidence, names...)
+			changed = append(changed, "evidence")
+		}
+		if in.Body != nil {
+			if err := writeFileAtomic(filepath.Join(dir, "body.md"), []byte(*in.Body)); err != nil {
+				return err
+			}
+			changed = append(changed, "body")
+		}
+		e := ThreadEntry{Role: RoleAgent, Text: in.Message, From: in.From, Changed: changed, At: s.Now()}
+		if err := s.appendThread(id, e); err != nil {
+			return err
+		}
+		it.Thread = append(it.Thread, e)
+		it.Turn = TurnUser
+		// 返事が来たので、打ち返しは届いている
+		it.Delivery = nil
+		out = *it
+		return nil
+	})
+	return out, err
+}

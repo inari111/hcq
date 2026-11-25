@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>hcq</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <strong>hcq</strong>
+  <nav id="views" class="orgs views" aria-label="表示の切り替え"></nav>
+  <nav id="orgs" class="orgs" aria-label="org の切り替え"></nav>
+  <span id="count"></span>
+  <label><input type="checkbox" id="show-all"> <span id="show-all-label">回答済み・後回しも表示</span>（tab）</label>
+  <span class="hint">? でキー一覧</span>
+</header>
+<main>
+  <nav id="list" aria-label="一覧"></nav>
+  <section id="detail" aria-live="polite"><p class="empty">項目を選んでください</p></section>
+</main>
+<div id="toast" role="status"></div>
+<dialog id="help">
+  <h2>キー操作</h2>
+  <table>
+    <tr><th>v / V</th><td>キュー → 進行中 → プランの順に表示を切り替える（V は逆）</td></tr>
+    <tr><th>j / k</th><td>次 / 前の項目</td></tr>
+    <tr><th>1〜9</th><td>選択肢を選んで回答（decision）</td></tr>
+    <tr><th>a</th><td>承認・実行した・既読</td></tr>
+    <tr><th>r</th><td>差し戻す（コメント欄が開く。⌘+Enter で送る）</td></tr>
+    <tr><th>c</th><td>コメント欄を開く。次の回答に付く。macOS の音声入力もここで使う</td></tr>
+    <tr><th>m</th><td>コメントを AI に返す（項目は開いたまま。⌘+Enter で送る。下書きがあればすぐ返す）</td></tr>
+    <tr><th>s</th><td>1 時間後回し</td></tr>
+    <tr><th>y</th><td>コマンド・文案をクリップボードへ</td></tr>
+    <tr><th>b</th><td>brain に覚えさせる印を切り替える</td></tr>
+    <tr><th>o</th><td>最初の証跡を新しいタブで開く</td></tr>
+    <tr><th>d</th><td>届いていない回答を送り直す</td></tr>
+    <tr><th>[ / ]</th><td>表示する org を切り替える（all → org1 → org2 …）</td></tr>
+    <tr><th>tab</th><td>回答済み・後回しも表示</td></tr>
+    <tr><th>Esc</th><td>コメント欄を閉じる</td></tr>
+  </table>
+  <h3>進行中</h3>
+  <table>
+    <tr><th>x</th><td>依頼を閉じて、司令塔に知らせる（確かめてから送る）</td></tr>
+    <tr><th>d</th><td>閉じたことを知らせられなかった依頼を送り直す</td></tr>
+    <tr><th>y</th><td>子に入るコマンド（hc attach）をクリップボードへ</td></tr>
+    <tr><th>tab</th><td>閉じた依頼（done / dropped）も表示</td></tr>
+  </table>
+  <h3>プラン</h3>
+  <table>
+    <tr><th>y</th><td>md のパスをクリップボードへ</td></tr>
+    <tr><th>tab</th><td>終わったプランも表示</td></tr>
+  </table>
+  <form method="dialog"><button>閉じる</button></form>
+</dialog>
+<script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,214 @@
+// Package deliver は回答を hc send でリードや参謀長に届ける
+package deliver
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/inari111/hcq/internal/queue"
+)
+
+type Sender interface {
+	Send(ctx context.Context, to, msg string) error
+}
+
+// HC は hc send で送る
+type HC struct {
+	Bin string
+}
+
+func (h HC) Send(ctx context.Context, to, msg string) error {
+	bin := h.Bin
+	if bin == "" {
+		bin = "hc"
+	}
+	cmd := exec.CommandContext(ctx, bin, "send", to, msg)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			// 3 not_found（再起動中・名前が無い）、9 blocked（hc が send を断る）
+			return fmt.Errorf("hc send が exit %d で終わった: %s", ee.ExitCode(), strings.TrimSpace(stderr.String()))
+		}
+		return err
+	}
+	return nil
+}
+
+// Message は送る文を作る。hc send は貼り付けて enter を押すので 1 行にする。
+// ref はキューを指す CLI の引数（--org acme など）で、hcq get / close / reply に付ける。
+// 回答が無ければ、最後の打ち返し（AI に返したコメント）の配達文にする
+func Message(it queue.Item, ref string) string {
+	a := it.Answer
+	if a == nil {
+		return commentMessage(it, ref)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "hcq %s に回答: %s", it.ID, a.Action)
+	if a.Choice != "" {
+		label := ""
+		for _, o := range it.Options {
+			if o.Key == a.Choice {
+				label = o.Label
+			}
+		}
+		fmt.Fprintf(&b, " %s（%s）", a.Choice, label)
+	}
+	if a.Comment != "" {
+		fmt.Fprintf(&b, "。コメント: %s", sentence(a.Comment))
+	} else {
+		b.WriteString("。")
+	}
+	fmt.Fprintf(&b, "詳細は %s で読み、処理したら %s を実行する", command("get", it.ID, ref), command("close", it.ID, ref))
+	return b.String()
+}
+
+// commentMessage は打ち返しの配達文を作る。稼働中の司令塔がスキルを読み直していなくても返せるよう、返し方を文に書く
+func commentMessage(it queue.Item, ref string) string {
+	text := ""
+	for i := len(it.Thread) - 1; i >= 0; i-- {
+		if it.Thread[i].Role == queue.RoleUser {
+			text = it.Thread[i].Text
+			break
+		}
+	}
+	return fmt.Sprintf("hcq %s にコメント（回答ではない。項目は開いたまま）: %s%s で読んで対応し、返事は %s --message \"<返事>\" で送る。close はしない",
+		it.ID, sentence(text), command("get", it.ID, ref), command("reply", it.ID, ref))
+}
+
+func command(sub, id, ref string) string {
+	c := "hcq " + sub + " " + id
+	if ref != "" {
+		c += " " + ref
+	}
+	return c
+}
+
+// sentence はコメントを 1 行にして 300 字で切り、文の終わりの記号を 1 つだけ付ける。
+// 「。」で終わるコメントが「。。」に、「？」で終わるコメントが「？。」にならないようにする
+func sentence(s string) string {
+	s = truncate(strings.TrimRight(oneLine(s), "。．."), 300)
+	if strings.HasSuffix(s, "？") || strings.HasSuffix(s, "！") || strings.HasSuffix(s, "?") || strings.HasSuffix(s, "!") {
+		return s
+	}
+	return s + "。"
+}
+
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func truncate(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…（続きは hcq get で読む）"
+}
+
+// Service は回答の書き込みと配達をまとめる。項目は (org, id) で指す
+type Service struct {
+	Queues  *queue.Registry
+	Sender  Sender
+	Timeout time.Duration
+}
+
+// Answer は回答を書いてから送る。送れなかったときは undelivered として残し、エラーは返さない
+func (s *Service) Answer(ctx context.Context, org, id string, a queue.Answer) (queue.Item, error) {
+	st, err := s.Queues.Store(org)
+	if err != nil {
+		return queue.Item{}, err
+	}
+	it, err := st.Answer(id, a)
+	if err != nil {
+		return queue.Item{}, err
+	}
+	if it.Delivery.State == queue.DeliveryNoTarget {
+		return it, nil
+	}
+	return s.deliver(ctx, st, it)
+}
+
+// Reply はユーザーのコメントを AI に返し（項目は open のまま）、送る。
+// 送れなかったときは undelivered として残し、エラーは返さない
+func (s *Service) Reply(ctx context.Context, org, id, comment, via string) (queue.Item, error) {
+	st, err := s.Queues.Store(org)
+	if err != nil {
+		return queue.Item{}, err
+	}
+	it, err := st.Reply(id, comment, via)
+	if err != nil {
+		return queue.Item{}, err
+	}
+	if it.Delivery.State == queue.DeliveryNoTarget {
+		return it, nil
+	}
+	return s.deliver(ctx, st, it)
+}
+
+// redeliverable は送り直しの対象かを返す。回答のほか、AI の番の項目に返したコメントも対象にする
+func redeliverable(it queue.Item) bool {
+	if it.Delivery == nil || it.Delivery.State != queue.DeliveryUndelivered {
+		return false
+	}
+	return it.Answer != nil || it.Turn == queue.TurnAgent
+}
+
+// Redeliver は届いていない回答・打ち返しを送り直す
+func (s *Service) Redeliver(ctx context.Context, org, id string) (queue.Item, error) {
+	st, err := s.Queues.Store(org)
+	if err != nil {
+		return queue.Item{}, err
+	}
+	it, _, err := st.Get(id)
+	if err != nil {
+		return queue.Item{}, err
+	}
+	if !redeliverable(it) {
+		return it, fmt.Errorf("%s は送り直しの対象ではない", id)
+	}
+	return s.deliver(ctx, st, it)
+}
+
+// RedeliverAll は org の届いていない回答（answered）と打ち返し（AI の番の open）をすべて送り直し、まだ届かない件数を返す
+func (s *Service) RedeliverAll(ctx context.Context, org string) (int, error) {
+	st, err := s.Queues.Store(org)
+	if err != nil {
+		return 0, err
+	}
+	items, err := st.List(queue.Filter{All: true})
+	if err != nil {
+		return 0, err
+	}
+	left := 0
+	for _, it := range items {
+		if it.Status == queue.StatusClosed || !redeliverable(it) {
+			continue
+		}
+		got, err := s.deliver(ctx, st, it)
+		if err != nil {
+			return left, err
+		}
+		if got.Delivery.State != queue.DeliveryDelivered {
+			left++
+		}
+	}
+	return left, nil
+}
+
+func (s *Service) deliver(ctx context.Context, st *queue.Store, it queue.Item) (queue.Item, error) {
+	timeout := s.Timeout
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	sendErr := s.Sender.Send(ctx, it.From, Message(it, st.Ref))
+	return st.SetDelivery(it.ID, sendErr)
+}

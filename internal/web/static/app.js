@@ -1,0 +1,724 @@
+"use strict";
+
+const params = new URLSearchParams(location.search);
+const token = params.get("token") || "";
+// org: 表示中の org（"" は all）。sel と drafts の key は "org/id"（id はキューの中でしか一意でない）
+const state = { org: params.get("org") || "", orgs: [], items: [], sel: null, showAll: false, detail: null, drafts: {}, commentMode: null };
+// view: 表示中の一覧（queue / requests / plans）。進行中とプランの状態は view ごとに持つ
+const VIEWS = [["queue", "キュー"], ["requests", "進行中"], ["plans", "プラン"]];
+state.view = VIEWS.some(([v]) => v === params.get("view")) ? params.get("view") : "queue";
+state.req = { list: [], unlinked: [], hcError: "", enabled: true, sel: null, all: false, loaded: false, timelineOpen: new Set() };
+state.plan = { list: [], sel: null, all: false, loaded: false };
+const keyOf = (it) => `${it.org}/${it.id}`;
+
+const $ = (sel) => document.querySelector(sel);
+const el = (tag, attrs = {}, ...children) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "class") e.className = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else e.setAttribute(k, v);
+  }
+  for (const c of children) if (c != null) e.append(c);
+  return e;
+};
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { "X-Hcq-Token": token, "Content-Type": "application/json", ...(opts.headers || {}) },
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => t.classList.remove("show"), 2500);
+}
+
+function itemPath(it) {
+  return `/api/orgs/${encodeURIComponent(it.org)}/items/${encodeURIComponent(it.id)}`;
+}
+
+function evidenceURL(it, name) {
+  return `${itemPath(it)}/evidence/${encodeURIComponent(name)}?token=${encodeURIComponent(token)}`;
+}
+
+function selItem() {
+  return state.items.find((i) => keyOf(i) === state.sel) ?? null;
+}
+
+async function loadList() {
+  const org = state.org;
+  const q = new URLSearchParams();
+  if (org) q.set("org", org);
+  if (state.showAll) q.set("all", "1");
+  try {
+    const data = await api(`/api/items?${q}`);
+    if (org !== state.org) return; // 切り替える前に読み始めた一覧
+    state.items = data.items;
+    state.orgs = data.orgs;
+    state.queueOrgs = data.queue_orgs || data.orgs;
+    renderOrgs();
+    const mine = state.items.filter((i) => i.turn === "user").length;
+    const theirs = state.items.filter((i) => i.turn === "agent").length;
+    state.queueCount = `あなたの番 ${mine} · AI 対応中 ${theirs}`;
+    renderViews();
+    if (state.view !== "queue") return;
+    if (!selItem()) state.sel = state.items[0] ? keyOf(state.items[0]) : null;
+    renderList();
+    if (state.sel && (!state.detail || keyOf(state.detail) !== state.sel)) await loadDetail();
+    if (!state.sel) { state.detail = null; renderDetail(); }
+  } catch (e) {
+    if (org && org === state.org && /キューが無い/.test(e.message)) {
+      toast(`org ${org} のキューが無いので all に戻した`);
+      setOrg("");
+      return;
+    }
+    toast(`読み込めない: ${e.message}`);
+  }
+}
+
+function setOrg(org) {
+  state.org = org;
+  const u = new URL(location.href);
+  if (org) u.searchParams.set("org", org); else u.searchParams.delete("org");
+  history.replaceState(null, "", u);
+  renderOrgs();
+  loadList();
+  loadRequests();
+  loadPlans();
+}
+
+// switchOrg は all, org1, org2 ... の並びで delta だけ動かす
+function switchOrg(delta) {
+  const scopes = ["", ...state.orgs];
+  const i = Math.max(0, scopes.indexOf(state.org));
+  setOrg(scopes[(i + delta + scopes.length) % scopes.length]);
+}
+
+function renderOrgs() {
+  const nav = $("#orgs");
+  nav.replaceChildren();
+  for (const o of ["", ...state.orgs]) {
+    nav.append(el("button", { type: "button", class: o === state.org ? "sel" : "", "aria-pressed": String(o === state.org), onclick: () => setOrg(o) }, o || "all"));
+  }
+  document.title = `hcq · ${state.org || "all"}`;
+}
+
+async function loadDetail() {
+  const it = selItem();
+  if (!it) return;
+  try {
+    state.detail = await api(itemPath(it));
+  } catch (e) {
+    state.detail = null;
+    toast(e.message);
+  }
+  renderDetail();
+}
+
+function deliveryTag(it) {
+  const d = it.delivery;
+  if (!d) return null;
+  if (d.state === "undelivered") return el("span", { class: "tag warn" }, "未配達");
+  if (d.state === "delivered") return el("span", { class: "tag ok" }, "配達済み");
+  return null;
+}
+
+function renderList() {
+  if (state.view === "requests") return renderRequestList();
+  if (state.view === "plans") return renderPlanList();
+  const list = $("#list");
+  list.replaceChildren();
+  if (state.items.length === 0) {
+    const noQueue = state.org && state.queueOrgs && !state.queueOrgs.includes(state.org);
+    list.append(el("p", { class: "empty pad" }, noQueue ? `${state.org} はキューを使っていない` : "キューは空です"));
+    return;
+  }
+  for (const it of state.items) {
+    const row = el("div", { class: `row${keyOf(it) === state.sel ? " sel" : ""}${it.status !== "open" ? " done" : ""}${it.turn === "agent" ? " theirs" : ""}`, onclick: () => select(keyOf(it)) },
+      el("div", { class: "meta" },
+        el("span", { class: `pri ${it.priority}` }, it.priority),
+        state.org ? null : el("span", { class: "org" }, it.org),
+        el("span", {}, it.type),
+        el("span", {}, it.area),
+        it.status !== "open" ? el("span", { class: "tag" }, it.status) : null,
+        it.turn === "agent" ? el("span", { class: "tag" }, "AI 対応中") : null,
+        it.turn === "user" && it.thread?.length ? el("span", { class: "tag reply" }, "AI から返事") : null,
+        deliveryTag(it),
+        it.brain ? el("span", { class: "tag" }, "brain") : null),
+      el("div", { class: "title" }, it.title));
+    list.append(row);
+  }
+  list.querySelector(".row.sel")?.scrollIntoView({ block: "nearest" });
+}
+
+function renderDetail() {
+  if (state.view === "requests") return renderRequestDetail();
+  if (state.view === "plans") return renderPlanDetail();
+  const d = $("#detail");
+  d.replaceChildren();
+  const it = state.detail;
+  if (!it) { d.append(el("p", { class: "empty" }, "項目を選んでください")); return; }
+  d.append(el("div", { class: "meta" },
+    el("span", { class: `pri ${it.priority}` }, it.priority), " ", el("span", { class: "org" }, it.org), " · ", it.type, " · ", it.area, " · from ", it.from || "（なし）", " · ", new Date(it.created_at).toLocaleString("ja-JP")));
+  d.append(el("h1", {}, it.title));
+  if (it.summary) d.append(el("p", { class: "summary" }, it.summary));
+
+  if (it.answer) {
+    const a = it.answer;
+    d.append(el("p", { class: "answer" }, `回答: ${a.action}${a.choice ? " " + a.choice : ""}${a.comment ? " — " + a.comment : ""}（${a.via || ""} ${new Date(a.at).toLocaleString("ja-JP")}）`));
+    if (it.delivery?.state === "undelivered") d.append(el("p", { class: "undelivered" }, `届いていない: ${it.delivery.error}（d で送り直す）`));
+  }
+
+  if (it.thread?.length) {
+    const th = el("div", { class: "thread" }, el("h3", {}, "やり取り"));
+    const names = { summary: "要約", options: "選択肢", recommend: "推奨", body: "本文", evidence: "証跡", links: "リンク" };
+    for (const e of it.thread) {
+      const who = e.role === "agent" ? (e.from || it.from || "AI") : "あなた";
+      const changed = e.changed?.length ? `（${e.changed.map((c) => names[c] || c).join("・")}を直した）` : "";
+      th.append(el("div", { class: "who" }, `${who} · ${new Date(e.at).toLocaleString("ja-JP")}${changed}`), el("p", { class: "text" }, e.text));
+    }
+    if (it.turn === "agent") th.append(el("p", { class: "waiting" }, "AI 対応中（返事を待っている）"));
+    d.append(th);
+  }
+
+  if (it.options?.length) {
+    const ul = el("ul", { class: "options" });
+    it.options.forEach((o, i) => {
+      const pred = it.brain_prediction?.choice === o.key ? `（brain 予測${it.brain_prediction.why ? ": " + it.brain_prediction.why : ""}）` : "";
+      ul.append(el("li", { class: o.recommended ? "rec" : "" }, el("kbd", {}, String(i + 1)), `${o.key}: ${o.label}${o.recommended ? "（推奨）" : ""}${pred}`));
+    });
+    d.append(ul);
+  }
+
+  if (it.copy) d.append(el("h3", {}, "コマンド・文案（y でコピー）"), el("pre", { class: "copy" }, it.copy));
+  if (it.body) d.append(el("div", { class: "body" }, it.body));
+
+  if (it.evidence?.length) {
+    const ev = el("div", { class: "evidence" }, el("h3", {}, "証跡"));
+    for (const name of it.evidence) {
+      const url = evidenceURL(it, name);
+      if (/\.(png|jpe?g|gif|webp)$/i.test(name)) ev.append(el("img", { src: url, alt: name }));
+      else if (/\.(mp4|webm|mov)$/i.test(name)) ev.append(el("video", { src: url, controls: "", preload: "metadata" }));
+      ev.append(el("a", { href: url, target: "_blank", rel: "noopener" }, name));
+    }
+    d.append(ev);
+  }
+
+  if (it.links?.length) {
+    const ul = el("ul");
+    for (const l of it.links) {
+      ul.append(el("li", {}, /^https?:\/\//.test(l) ? el("a", { href: l, target: "_blank", rel: "noopener noreferrer" }, l) : l));
+    }
+    d.append(el("h3", {}, "リンク"), ul);
+  }
+
+  if (it.status === "open") {
+    const keys = [];
+    if (it.type === "decision") keys.push("1〜9 選ぶ");
+    if (it.primary_action) keys.push(`a ${it.primary_action}`);
+    if (it.negative_action) keys.push(`r ${it.negative_action}`);
+    keys.push("m AI に返す", "c コメント", "s 後回し");
+    d.append(el("p", { class: "actions" }, keys.join(" · ")));
+    const dk = keyOf(it);
+    if (state.commentMode || state.drafts[dk]) {
+      const placeholders = {
+        reject: "差し戻す理由（⌘+Enter で送る、Esc で閉じる）",
+        reply: "AI に返すコメント（項目は開いたまま。⌘+Enter で送る、Esc で閉じる）",
+      };
+      const ta = el("textarea", { id: "comment", placeholder: placeholders[state.commentMode] || "コメント（次の回答に付く。Esc で閉じる）" });
+      ta.value = state.drafts[dk] || "";
+      ta.addEventListener("input", () => { state.drafts[dk] = ta.value; });
+      ta.addEventListener("keydown", onCommentKey);
+      d.append(ta);
+      if (state.commentMode) setTimeout(() => ta.focus(), 0);
+    }
+  }
+}
+
+function select(key) {
+  if (state.sel === key) return;
+  state.sel = key;
+  state.commentMode = null;
+  renderList();
+  loadDetail();
+}
+
+function move(delta) {
+  if (state.view === "requests") return moveIn(state.req, state.req.list, reqKey, delta);
+  if (state.view === "plans") return moveIn(state.plan, state.plan.list, (p) => p.path, delta);
+  if (!state.items.length) return;
+  const i = state.items.findIndex((x) => keyOf(x) === state.sel);
+  const n = Math.min(state.items.length - 1, Math.max(0, i + delta));
+  select(keyOf(state.items[n]));
+}
+
+async function answer(action, choice) {
+  const it = state.detail;
+  if (!it || it.status !== "open") return;
+  const dk = keyOf(it);
+  const comment = (state.drafts[dk] || "").trim();
+  try {
+    const res = await api(`${itemPath(it)}/answer`, {
+      method: "POST", body: JSON.stringify({ action, choice, comment }),
+    });
+    delete state.drafts[dk];
+    state.commentMode = null;
+    toast(res.delivery?.state === "undelivered" ? `回答した（未配達: ${res.delivery.error}）` : `回答した: ${action}${choice ? " " + choice : ""}`);
+    const i = state.items.findIndex((x) => keyOf(x) === dk);
+    state.detail = null;
+    await loadList();
+    if (!state.showAll && state.items.length) select(keyOf(state.items[Math.min(i, state.items.length - 1)]));
+  } catch (e) {
+    toast(e.message);
+    if (/回答済み/.test(e.message)) loadList().then(loadDetail);
+  }
+}
+
+// reply は下書きのコメントを AI に返す。項目は一覧に残り、AI の番になる
+async function reply() {
+  const it = state.detail;
+  if (!it || it.status !== "open") return;
+  const dk = keyOf(it);
+  const comment = (state.drafts[dk] || "").trim();
+  if (!comment) { toast("AI に返すコメントが空"); return; }
+  try {
+    const res = await api(`${itemPath(it)}/reply`, { method: "POST", body: JSON.stringify({ comment }) });
+    delete state.drafts[dk];
+    state.commentMode = null;
+    const st = res.delivery?.state;
+    toast(st === "undelivered" ? `AI に返した（未配達: ${res.delivery.error}）` : st === "no-target" ? "コメントを残した（from が空なので送っていない）" : "AI に返した（項目は開いたまま）");
+    state.detail = null;
+    await loadList(); // 項目は一覧に残るので、loadList が詳細も読み直す
+  } catch (e) {
+    toast(e.message);
+    if (/回答済み/.test(e.message)) loadList().then(loadDetail);
+  }
+}
+
+async function post(path, body = {}) {
+  try {
+    return await api(path, { method: "POST", body: JSON.stringify(body) });
+  } catch (e) {
+    toast(e.message);
+    return null;
+  }
+}
+
+function onCommentKey(ev) {
+  if (ev.isComposing) return;
+  if (ev.key === "Escape") {
+    ev.preventDefault();
+    state.commentMode = null;
+    ev.target.blur();
+    if (!state.drafts[state.sel]) renderDetail();
+    return;
+  }
+  if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
+    ev.preventDefault();
+    const it = state.detail;
+    if (state.commentMode === "reject" && it?.negative_action) answer(it.negative_action);
+    else if (state.commentMode === "reply") reply();
+    else { state.commentMode = null; ev.target.blur(); toast("コメントを下書きにした。次の回答に付く"); }
+  }
+}
+
+document.addEventListener("keydown", async (ev) => {
+  if (ev.target.tagName === "TEXTAREA" || ev.target.tagName === "INPUT" || ev.isComposing) return;
+  if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+  const it = state.detail;
+  const k = ev.key;
+  if (k === "j") move(1);
+  else if (k === "k") move(-1);
+  else if (k === "?") $("#help").showModal();
+  else if (k === "]") switchOrg(1);
+  else if (k === "[") switchOrg(-1);
+  else if (k === "v" || k === "V") switchView(k === "v" ? 1 : -1);
+  else if (k === "Tab") { ev.preventDefault(); toggleAll(); }
+  else if (state.view !== "queue") onProgressKey(ev);
+  else if (!it) return;
+  else if (/^[1-9]$/.test(k) && it.type === "decision") {
+    const o = it.options?.[Number(k) - 1];
+    if (o) answer("choose", o.key);
+  } else if (k === "a" && it.primary_action) answer(it.primary_action);
+  else if (k === "r" && it.negative_action && it.status === "open") {
+    ev.preventDefault();
+    if ((state.drafts[keyOf(it)] || "").trim()) answer(it.negative_action);
+    else { state.commentMode = "reject"; renderDetail(); }
+  } else if (k === "c" && it.status === "open") { ev.preventDefault(); state.commentMode = "draft"; renderDetail(); }
+  else if (k === "m" && it.status === "open") {
+    ev.preventDefault();
+    if ((state.drafts[keyOf(it)] || "").trim()) reply();
+    else { state.commentMode = "reply"; renderDetail(); }
+  }
+  else if (k === "s" && it.status === "open") {
+    if (await post(`${itemPath(it)}/snooze`, { minutes: 60 })) { toast("1 時間後回しにした"); loadList(); }
+  } else if (k === "b") {
+    const r = await post(`${itemPath(it)}/brain`);
+    if (r) { toast(r.brain ? "brain の印を付けた" : "brain の印を外した"); state.detail = { ...it, brain: r.brain }; loadList(); }
+  } else if (k === "y" && it.copy) {
+    try { await navigator.clipboard.writeText(it.copy); toast("コピーした"); } catch (e) { toast(`コピーできない: ${e.message}`); }
+  } else if (k === "o" && it.evidence?.length) window.open(evidenceURL(it, it.evidence[0]), "_blank", "noopener");
+  else if (k === "d" && it.delivery?.state === "undelivered") {
+    const r = await post(`${itemPath(it)}/redeliver`);
+    if (r) { toast(r.delivery.state === "delivered" ? "送り直した" : `まだ届かない: ${r.delivery.error}`); await loadDetail(); loadList(); }
+  }
+});
+
+$("#show-all").addEventListener("change", () => toggleAll());
+
+// ---- 表示の切り替え（キュー / 進行中 / プラン） ----
+
+function setView(v) {
+  state.view = v;
+  state.commentMode = null;
+  const u = new URL(location.href);
+  if (v === "queue") u.searchParams.delete("view"); else u.searchParams.set("view", v);
+  history.replaceState(null, "", u);
+  renderViews();
+  renderList();
+  if (v === "queue") { state.detail = null; loadList(); } else renderDetail();
+}
+
+function switchView(delta) {
+  const i = VIEWS.findIndex(([v]) => v === state.view);
+  setView(VIEWS[(i + delta + VIEWS.length) % VIEWS.length][0]);
+}
+
+function renderViews() {
+  const counts = {
+    queue: state.items.filter((i) => i.status === "open").length,
+    requests: state.req.list.filter((r) => r.state !== "done" && r.state !== "dropped").length,
+    plans: state.plan.list.filter((p) => !p.finished).length,
+  };
+  const nav = $("#views");
+  nav.replaceChildren();
+  for (const [v, label] of VIEWS) {
+    nav.append(el("button", { type: "button", class: v === state.view ? "sel" : "", "aria-pressed": String(v === state.view), onclick: () => setView(v) }, `${label} ${counts[v]}`));
+  }
+  const labels = { queue: "回答済み・後回しも表示", requests: "閉じた依頼も表示", plans: "終わったプランも表示" };
+  $("#show-all-label").textContent = labels[state.view];
+  $("#show-all").checked = state.view === "queue" ? state.showAll : state.view === "requests" ? state.req.all : state.plan.all;
+  if (state.view === "queue") $("#count").textContent = state.queueCount || "";
+  else if (state.view === "requests") $("#count").textContent = state.req.hcError ? "子の状態: hc から読めない" : "";
+  else $("#count").textContent = "";
+}
+
+function toggleAll() {
+  if (state.view === "queue") { state.showAll = !state.showAll; loadList(); }
+  else if (state.view === "requests") { state.req.all = !state.req.all; loadRequests(); }
+  else { state.plan.all = !state.plan.all; loadPlans(); }
+  renderViews();
+}
+
+// moveIn は進行中・プランの一覧で選ぶものを delta だけ動かす
+function moveIn(st, list, key, delta) {
+  if (!list.length) return;
+  const i = list.findIndex((x) => key(x) === st.sel);
+  st.sel = key(list[Math.min(list.length - 1, Math.max(0, i + delta))]);
+  renderList();
+  renderDetail();
+}
+
+function scopeQuery(all) {
+  const q = new URLSearchParams();
+  if (state.org) q.set("org", state.org);
+  if (all) q.set("all", "1");
+  return q;
+}
+
+// ---- 進行中 ----
+
+const reqKey = (r) => `${r.org}/${r.id}`;
+const selRequest = () => state.req.list.find((r) => reqKey(r) === state.req.sel) ?? null;
+
+async function loadRequests() {
+  const org = state.org;
+  try {
+    const data = await api(`/api/requests?${scopeQuery(state.req.all)}`);
+    if (org !== state.org) return;
+    Object.assign(state.req, { list: data.requests, unlinked: data.unlinked, hcError: data.hc_error || "", enabled: data.enabled, loaded: true });
+    if (!selRequest()) state.req.sel = data.requests[0] ? reqKey(data.requests[0]) : null;
+    renderViews();
+    if (state.view === "requests") { renderList(); renderDetail(); }
+  } catch (e) {
+    if (state.view === "requests") toast(`進行中を読み込めない: ${e.message}`);
+  }
+}
+
+function viewTag(r) {
+  const cls = { "your-turn": "tag yours", stale: "tag stale", done: "tag ok" }[r.view] || "tag";
+  return el("span", { class: cls }, r.view_label);
+}
+
+function childState(c) {
+  if (c.state !== "live") return c.state || "";
+  return c.status || "live";
+}
+
+function since(at) {
+  const m = Math.floor((Date.now() - new Date(at).getTime()) / 60000);
+  if (m < 1) return "今";
+  if (m < 60) return `${m} 分前`;
+  if (m < 60 * 24) return `${Math.floor(m / 60)} 時間前`;
+  return `${Math.floor(m / 60 / 24)} 日前`;
+}
+
+function renderRequestList() {
+  const list = $("#list");
+  list.replaceChildren();
+  const st = state.req;
+  if (!st.loaded) { list.append(el("p", { class: "empty pad" }, "読み込み中…")); return; }
+  if (!st.enabled) {
+    list.append(el("p", { class: "empty pad" }, state.org ? `${state.org} は進行中の依頼を記録していない（requests ディレクトリが無い）` : "進行中の依頼を記録している org が無い"));
+  } else if (st.list.length === 0) {
+    list.append(el("p", { class: "empty pad" }, "進行中の依頼は無い"));
+  }
+  for (const r of st.list) {
+    const live = r.children.filter((c) => c.state === "live");
+    let kids = st.hcError ? "子: hc から読めない" : r.children.length === 0 ? "子なし" : r.children.map((c) => `${c.name || c.address} ${childState(c)}`).join(" · ");
+    if (!st.hcError && r.children.length && !live.length) kids += "（生きている子なし）";
+    list.append(el("div", { class: `row${reqKey(r) === st.sel ? " sel" : ""}${r.state === "done" || r.state === "dropped" ? " done" : ""}`, onclick: () => { st.sel = reqKey(r); renderList(); renderDetail(); } },
+      el("div", { class: "meta" },
+        state.org ? null : el("span", { class: "org" }, r.org),
+        viewTag(r),
+        r.user_turn ? el("span", {}, `判断待ち ${r.user_turn}`) : null,
+        r.delivery?.state === "undelivered" ? el("span", { class: "tag warn" }, "未配達") : null,
+        el("span", {}, `${since(r.updated_at)}に更新`)),
+      el("div", { class: "title" }, r.title),
+      el("div", { class: "sub" }, kids)));
+  }
+  if (st.unlinked.length) {
+    list.append(el("div", { class: "section-title" }, "依頼に紐づかない子（hcq.req のラベルが無い）"));
+    for (const c of st.unlinked) {
+      list.append(el("div", { class: "row static" },
+        el("div", { class: "meta" }, state.org ? null : el("span", { class: "org" }, c.labels?.org || ""), el("span", {}, childState(c))),
+        el("div", { class: "title" }, c.name || c.address),
+        c.title ? el("div", { class: "sub" }, c.title) : null));
+    }
+  }
+  list.querySelector(".row.sel")?.scrollIntoView({ block: "nearest" });
+}
+
+function bar(done, total) {
+  const n = 8;
+  const k = total ? Math.round((done / total) * n) : 0;
+  return `[${"#".repeat(k)}${"-".repeat(n - k)}] ${done}/${total}`;
+}
+
+function renderRequestDetail() {
+  const d = $("#detail");
+  d.replaceChildren();
+  const r = selRequest();
+  if (!r) { d.append(el("p", { class: "empty" }, state.req.list.length ? "依頼を選んでください" : "")); return; }
+  d.append(el("div", { class: "meta" }, el("span", { class: "org" }, r.org), ` · 依頼 ${r.id} · ${new Date(r.created_at).toLocaleString("ja-JP")} から`));
+  d.append(el("h1", {}, r.title));
+  d.append(el("p", {}, viewTag(r), ` 記録した状態: ${r.state}（${new Date(r.updated_at).toLocaleString("ja-JP")} に更新）`));
+  if (r.summary) d.append(el("p", { class: "summary" }, r.summary));
+  if (r.delivery?.state === "undelivered") d.append(el("p", { class: "undelivered" }, `閉じたことを司令塔に知らせられていない: ${r.delivery.error}（d で送り直す）`));
+  else if (r.delivery?.state === "delivered") d.append(el("p", { class: "kv" }, `閉じたことを司令塔（${r.delivery.to}）に知らせた`));
+
+  d.append(el("h3", {}, "子"));
+  if (state.req.hcError) d.append(el("p", { class: "kv" }, `（hc から読めない: ${state.req.hcError}）`));
+  else if (!r.children.length) d.append(el("p", { class: "kv" }, "なし（子を起こすときに hc run --label hcq.req=" + r.id + " を付ける）"));
+  else {
+    const ul = el("ul", { class: "children" });
+    for (const c of r.children) ul.append(el("li", {}, `${c.name || c.address}  ${childState(c)}${c.title ? "  " + c.title : ""}${c.cwd ? "  " + c.cwd : ""}`));
+    d.append(ul);
+  }
+
+  d.append(el("h3", {}, "キュー"));
+  if (!r.linked_items.length) d.append(el("p", { class: "kv" }, "なし"));
+  else {
+    const ul = el("ul", { class: "linked" });
+    for (const it of r.linked_items) {
+      const tag = it.status !== "open" ? it.status : it.turn === "agent" ? "AI 対応中" : "あなたの番";
+      ul.append(el("li", { onclick: () => openItem(it) }, el("span", { class: `pri ${it.priority}` }, it.priority), ` ${it.title} `, el("span", { class: it.turn === "user" ? "tag yours" : "tag" }, tag)));
+    }
+    d.append(ul);
+  }
+
+  if (r.plan) {
+    d.append(el("h3", {}, "プラン"));
+    const p = r.plan_progress;
+    if (!p) d.append(el("p", {}, el("code", { class: "path" }, r.plan)));
+    else if (p.missing) d.append(el("p", { class: "kv" }, `見つからない: ${r.plan}`));
+    else d.append(el("p", {}, `${p.name}  `, el("span", { class: "bar" }, bar(p.done, p.total)), p.next ? `  次: ${p.next}` : ""));
+  }
+
+
+  if (r.notes?.length) {
+    d.append(el("h3", {}, "メモ"));
+    const ul = el("ul", { class: "notes" });
+    for (const n of r.notes) ul.append(el("li", {}, el("span", { class: "at" }, new Date(n.at).toLocaleString("ja-JP")), n.text));
+    d.append(ul);
+  }
+
+  const keys = [];
+  if (r.state !== "done" && r.state !== "dropped") keys.push("x 閉じる（司令塔に知らせる）");
+  if (r.delivery?.state === "undelivered") keys.push("d 送り直す");
+  if (r.children.some((c) => c.state === "live")) keys.push("y 子に入るコマンドをコピー");
+  if (keys.length) d.append(el("p", { class: "actions" }, keys.join(" · ")));
+  if (r.timeline?.length) d.append(...renderTimeline(r));
+}
+
+// タイムラインの種類ごとの語（overview.Event の kind）
+const TIMELINE_KINDS = { created: "作成", note: "メモ", notified: "知らせ", item: "項目", comment: "打ち返し", reply: "返事", answer: "回答", child: "子" };
+const TIMELINE_LIMIT = 10;
+
+// renderTimeline は依頼の出来事を新しい順に出す。多いときは新しい TIMELINE_LIMIT 件だけ出し、残りは押すと出す
+function renderTimeline(r) {
+  const key = reqKey(r);
+  const open = state.req.timelineOpen.has(key);
+  const shown = open ? r.timeline : r.timeline.slice(0, TIMELINE_LIMIT);
+  const ul = el("ul", { class: "timeline" });
+  for (const e of shown) {
+    const it = e.item ? r.linked_items.find((x) => x.id === e.item) : null;
+    const kindCls = e.kind === "child" ? `k-child s-${e.text}` : `k-${e.kind}`;
+    const li = el("li", { class: e.warn ? "warn" : "" },
+      el("span", { class: `dot ${kindCls}` }),
+      el("span", { class: "at", title: new Date(e.at).toLocaleString("ja-JP") }, timelineAt(e.at)),
+      el("span", { class: "kind" }, TIMELINE_KINDS[e.kind] || e.kind),
+      e.who ? el("span", { class: "who" }, e.who) : null,
+      el("span", { class: "text" }, e.text),
+      e.ref ? el("span", { class: "ref" }, e.ref) : null);
+    if (it) { li.classList.add("link"); li.addEventListener("click", () => openItem(it)); }
+    ul.append(li);
+  }
+  const out = [el("h3", {}, "タイムライン"), ul];
+  if (r.timeline.length > TIMELINE_LIMIT) {
+    const label = open ? "古いものを隠す" : `ほか ${r.timeline.length - TIMELINE_LIMIT} 件を表示`;
+    out.push(el("button", { class: "more", onclick: () => {
+      if (open) state.req.timelineOpen.delete(key); else state.req.timelineOpen.add(key);
+      renderDetail();
+    } }, label));
+  }
+  return out;
+}
+
+// timelineAt は今日なら時刻だけ、それ以外は日付も出す
+function timelineAt(at) {
+  const t = new Date(at);
+  const hm = t.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" });
+  if (t.toDateString() === new Date().toDateString()) return hm;
+  return `${t.getMonth() + 1}/${t.getDate()} ${hm}`;
+}
+
+// openItem は紐づいたキューの項目へ移る
+function openItem(it) {
+  const key = keyOf(it);
+  if (it.status !== "open" && !state.showAll) state.showAll = true;
+  state.sel = key;
+  state.detail = null;
+  setView("queue");
+}
+
+async function onProgressKey(ev) {
+  const k = ev.key;
+  if (state.view === "plans") {
+    const p = state.plan.list.find((x) => x.path === state.plan.sel);
+    if (k === "y" && p) {
+      try { await navigator.clipboard.writeText(p.path); toast("パスをコピーした"); } catch (e) { toast(`コピーできない: ${e.message}`); }
+    }
+    return;
+  }
+  const r = selRequest();
+  if (!r) return;
+  const path = `/api/orgs/${encodeURIComponent(r.org)}/requests/${encodeURIComponent(r.id)}`;
+  if (k === "x" && r.state !== "done" && r.state !== "dropped") {
+    if (!confirm(`依頼「${r.title}」を閉じて、司令塔（${r.org}）に知らせますか`)) return;
+    const res = await post(`${path}/close`);
+    if (res) toast(res.delivery?.state === "undelivered" ? `閉じた（未配達: ${res.delivery.error}。d で送り直す）` : "閉じて、司令塔に知らせた");
+    loadRequests();
+  } else if (k === "d" && r.delivery?.state === "undelivered") {
+    const res = await post(`${path}/redeliver`);
+    if (res) toast(res.delivery?.state === "delivered" ? "送り直した" : `まだ届かない: ${res.delivery.error}`);
+    loadRequests();
+  } else if (k === "y") {
+    const c = r.children.find((x) => x.state === "live");
+    if (!c) { toast("生きている子が無い"); return; }
+    try { await navigator.clipboard.writeText(`hc attach ${c.name || c.address}`); toast(`コピーした: hc attach ${c.name || c.address}`); } catch (e) { toast(`コピーできない: ${e.message}`); }
+  }
+}
+
+// ---- プラン ----
+
+async function loadPlans() {
+  const org = state.org;
+  try {
+    const data = await api(`/api/plans?${scopeQuery(state.plan.all)}`);
+    if (org !== state.org) return;
+    Object.assign(state.plan, { list: data.plans, loaded: true });
+    if (!state.plan.list.some((p) => p.path === state.plan.sel)) state.plan.sel = data.plans[0]?.path ?? null;
+    renderViews();
+    if (state.view === "plans") { renderList(); renderDetail(); }
+  } catch (e) {
+    if (state.view === "plans") toast(`プランを読み込めない: ${e.message}`);
+  }
+}
+
+function planPlace(p) {
+  return [state.org ? null : p.org, p.repo || "-", p.folder].filter((x) => x != null).join(" · ");
+}
+
+function renderPlanList() {
+  const list = $("#list");
+  list.replaceChildren();
+  const st = state.plan;
+  if (!st.loaded) { list.append(el("p", { class: "empty pad" }, "読み込み中…")); return; }
+  if (!st.list.length) { list.append(el("p", { class: "empty pad" }, "## TODO 節のあるプランは無い")); return; }
+  for (const p of st.list) {
+    let sub = p.missing ? "見つからない" : p.error ? `読めない: ${p.error}` : !p.has_todo ? "TODO 節なし" : p.next ? `次: ${p.next}` : "TODO は全部済み";
+    list.append(el("div", { class: `row${p.path === st.sel ? " sel" : ""}${p.finished ? " done" : ""}`, onclick: () => { st.sel = p.path; renderList(); renderDetail(); } },
+      el("div", { class: "meta" },
+        el("span", {}, planPlace(p)),
+        p.has_todo ? el("span", { class: "bar" }, bar(p.done, p.total)) : null,
+        p.finished ? el("span", { class: "tag ok" }, "完了") : null,
+        p.too_many ? el("span", { class: "tag warn" }, "TODO が多い") : null),
+      el("div", { class: "title" }, p.name),
+      el("div", { class: "sub" }, sub)));
+  }
+  list.querySelector(".row.sel")?.scrollIntoView({ block: "nearest" });
+}
+
+function renderPlanDetail() {
+  const d = $("#detail");
+  d.replaceChildren();
+  const p = state.plan.list.find((x) => x.path === state.plan.sel);
+  if (!p) { d.append(el("p", { class: "empty" }, state.plan.list.length ? "プランを選んでください" : "")); return; }
+  d.append(el("div", { class: "meta" }, el("span", { class: "org" }, p.org), ` · ${p.repo || "-"} · ${p.folder}${p.registered ? " · 登録したプラン" : ""}`));
+  d.append(el("h1", {}, p.name));
+  if (p.state) d.append(el("p", {}, `状態: ${p.state}`));
+  if (p.missing) d.append(el("p", { class: "undelivered" }, "ファイルが見つからない（登録は残っている。hcq plan rm で外す）"));
+  if (p.error) d.append(el("p", { class: "undelivered" }, `読めない: ${p.error}`));
+  if (p.has_todo) {
+    d.append(el("p", {}, el("span", { class: "bar" }, bar(p.done, p.total)), p.too_many ? `（TODO が多い: ${p.total} 行。段階か PR 1 本の粒度で 3〜7 行にする）` : ""));
+    const ul = el("ul", { class: "todos" });
+    for (const t of p.todos || []) {
+      const box = el("input", { type: "checkbox", disabled: "" });
+      box.checked = t.done;
+      ul.append(el("li", { class: t.done ? "done" : "" }, box, t.text));
+    }
+    d.append(ul);
+  } else if (!p.missing && !p.error) d.append(el("p", { class: "kv" }, "## TODO 節が無い"));
+  d.append(el("p", {}, el("code", { class: "path" }, p.path)));
+  d.append(el("p", { class: "actions" }, "y パスをコピー · TODO は md を直す（実装した子が [x] にする）"));
+}
+
+renderOrgs();
+renderViews();
+renderList();
+loadList();
+loadRequests();
+loadPlans();
+// キューは 3 秒、進行中は hc を呼ぶので 10 秒、プランは 30 秒ごとに読み直す
+setInterval(() => { if (!document.hidden) loadList(); }, 3000);
+setInterval(() => { if (!document.hidden) loadRequests(); }, 10000);
+setInterval(() => { if (!document.hidden) loadPlans(); }, 30000);
