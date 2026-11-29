@@ -268,3 +268,37 @@ func TestSnoozeDoesNotHideTurnFromCommander(t *testing.T) {
 		t.Fatalf("返事の後の一覧 = %+v err = %v", items, err)
 	}
 }
+
+// item.json を書けなかった操作は、回答の記録にもやり取りにも残さない。追記を先にすると、通らなかった回答が記録に、
+// 配達の印の無い打ち返しや、直っていない項目への「直した」がやり取りに残る
+func TestFailedItemWriteLeavesNoAppendedRecord(t *testing.T) {
+	s := newTestStore(t)
+	it, _ := s.Add(decisionInput())
+	dir := filepath.Join(s.Dir, it.ID)
+	// 項目のディレクトリを読み取り専用にし、item.json の書き換え（一時ファイルを作る）だけを失敗させる
+	for _, name := range []string{".lock", threadFile} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+
+	if _, err := s.Answer(it.ID, Answer{Action: "choose", Choice: "A"}); err == nil {
+		t.Fatal("回答が通った")
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, "decisions.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("通らなかった回答が記録に残った")
+	}
+	if _, err := s.Reply(it.ID, "B の SQL は？", "tui"); err == nil {
+		t.Fatal("打ち返しが通った")
+	}
+	if _, err := s.AgentReply(it.ID, ReplyInput{Message: "推奨を A にした", Recommend: "A"}); err == nil {
+		t.Fatal("返事が通った")
+	}
+	if got, _, _ := s.Get(it.ID); len(got.Thread) != 0 {
+		t.Errorf("通らなかった発言がやり取りに残った: %+v", got.Thread)
+	}
+}

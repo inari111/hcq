@@ -126,13 +126,15 @@ func (s *Service) Answer(ctx context.Context, org, id string, a queue.Answer) (q
 		return queue.Item{}, err
 	}
 	it, err := st.Answer(id, a)
-	if err != nil {
+	// 回答の記録に足せなかっただけなら、回答は書けているので送る。送らないと、回答が依頼元に届かない
+	if err != nil && !errors.Is(err, queue.ErrNotRecorded) {
 		return queue.Item{}, err
 	}
 	if it.Delivery.State == queue.DeliveryNoTarget {
-		return it, nil
+		return it, err
 	}
-	return s.deliver(ctx, st, it)
+	got, derr := s.deliver(ctx, st, it)
+	return got, errors.Join(err, derr)
 }
 
 // Reply はユーザーのコメントを AI に返し（項目は open のまま）、送る。

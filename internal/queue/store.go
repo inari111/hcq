@@ -16,6 +16,7 @@ import (
 var (
 	ErrNotFound        = errors.New("項目が無い")
 	ErrAlreadyAnswered = errors.New("回答済み")
+	ErrNotRecorded     = errors.New("回答は書いたが、回答の記録（decisions.jsonl）に足せない")
 	ErrChanged         = errors.New("見ていた後に AI が項目を直した。読み直したので、中身を確かめてから回答する")
 )
 
@@ -295,7 +296,9 @@ func turnRank(it Item) int {
 	return 0
 }
 
-// Answer は未回答の項目にだけ回答を書き、回答の記録に 1 行足す
+// Answer は未回答の項目にだけ回答を書き、回答の記録に 1 行足す。記録は item.json を書いた後に足す。
+// 先に足すと、item.json を書けなかったときに、通らなかった回答が記録に残る。
+// 記録に足せなかったときは、回答は書けているので項目を返し、ErrNotRecorded を包んだエラーも返す
 func (s *Store) Answer(id string, a Answer) (Item, error) {
 	var out Item
 	err := s.update(id, func(it *Item) error {
@@ -315,13 +318,16 @@ func (s *Store) Answer(id string, a Answer) (Item, error) {
 			state = DeliveryNoTarget
 		}
 		it.Delivery = &Delivery{State: state, At: a.At}
-		if err := s.appendDecision(*it); err != nil {
-			return err
-		}
 		out = *it
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return Item{}, err
+	}
+	if err := s.appendDecision(out); err != nil {
+		return out, fmt.Errorf("%w: %w", ErrNotRecorded, err)
+	}
+	return out, nil
 }
 
 // errSuperseded は、送っている間にほかの回答や打ち返しが配達を書き換えたことを表す
@@ -397,6 +403,13 @@ func (s *Store) Close(id string) (Item, error) {
 
 // update は項目ごとのロックを取ってから読み、fn で変えて書き戻す
 func (s *Store) update(id string, fn func(*Item) error) error {
+	return s.updateThen(id, fn, nil)
+}
+
+// updateThen は update と同じく書き戻し、その後にロックを持ったまま then を呼ぶ（nil なら呼ばない）。
+// やり取りの追記は then で、item.json の後にする。先に追記すると、item.json を書けなかったときに、
+// 配達の印の無い打ち返しや、直っていない項目への「直した」がやり取りにだけ残る
+func (s *Store) updateThen(id string, fn func(*Item) error, then func() error) error {
 	dir, err := s.itemDir(id)
 	if err != nil {
 		return err
@@ -419,7 +432,13 @@ func (s *Store) update(id string, fn func(*Item) error) error {
 	if err := fn(&it); err != nil {
 		return err
 	}
-	return s.write(it)
+	if err := s.write(it); err != nil {
+		return err
+	}
+	if then == nil {
+		return nil
+	}
+	return then()
 }
 
 func (s *Store) read(id string) (Item, error) {

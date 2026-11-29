@@ -128,14 +128,12 @@ func (s *Store) Reply(id, comment, via string) (Item, error) {
 		return Item{}, errors.New("AI に返すコメントが空")
 	}
 	var out Item
-	err := s.update(id, func(it *Item) error {
+	var e ThreadEntry
+	err := s.updateThen(id, func(it *Item) error {
 		if it.Status != StatusOpen {
 			return ErrAlreadyAnswered
 		}
-		e := ThreadEntry{Role: RoleUser, Text: comment, Via: via, At: s.Now()}
-		if err := s.appendThread(id, e); err != nil {
-			return err
-		}
+		e = ThreadEntry{Role: RoleUser, Text: comment, Via: via, At: s.Now()}
 		it.Thread = append(it.Thread, e)
 		it.Turn = TurnAgent
 		it.SnoozeUntil = nil
@@ -146,7 +144,7 @@ func (s *Store) Reply(id, comment, via string) (Item, error) {
 		it.Delivery = &Delivery{State: state, At: e.At}
 		out = *it
 		return nil
-	})
+	}, func() error { return s.appendThread(id, e) })
 	return out, err
 }
 
@@ -169,7 +167,8 @@ func (s *Store) AgentReply(id string, in ReplyInput) (Item, error) {
 		return Item{}, errors.New("返事（--message）が空")
 	}
 	var out Item
-	err := s.update(id, func(it *Item) error {
+	var e ThreadEntry
+	err := s.updateThen(id, func(it *Item) error {
 		if it.Status != StatusOpen {
 			return fmt.Errorf("%w（状態: %s）。hcq get で回答を読む", ErrAlreadyAnswered, it.Status)
 		}
@@ -221,10 +220,7 @@ func (s *Store) AgentReply(id string, in ReplyInput) (Item, error) {
 			}
 			changed = append(changed, "body")
 		}
-		e := ThreadEntry{Role: RoleAgent, Text: in.Message, From: in.From, Changed: changed, At: s.Now()}
-		if err := s.appendThread(id, e); err != nil {
-			return err
-		}
+		e = ThreadEntry{Role: RoleAgent, Text: in.Message, From: in.From, Changed: changed, At: s.Now()}
 		it.Thread = append(it.Thread, e)
 		it.Turn = TurnUser
 		// ユーザーの番に戻ったので、後回しを解いて一覧に出す
@@ -233,6 +229,6 @@ func (s *Store) AgentReply(id string, in ReplyInput) (Item, error) {
 		it.Delivery = nil
 		out = *it
 		return nil
-	})
+	}, func() error { return s.appendThread(id, e) })
 	return out, err
 }

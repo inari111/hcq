@@ -146,3 +146,19 @@ func TestRedeliverAbandonedPending(t *testing.T) {
 		t.Fatalf("left = %d err = %v sent = %q", left, err, fs.sent)
 	}
 }
+
+// 回答の記録（decisions.jsonl）に足せなくても、回答は書けているので依頼元に送る。送らないと回答が届かない
+func TestAnswerDeliversWhenDecisionLogFails(t *testing.T) {
+	svc, fs, it := setup(t)
+	st, _ := svc.Queues.Store("acme")
+	if err := os.WriteFile(filepath.Join(st.Dir, "decisions.jsonl"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Answer(context.Background(), "acme", it.ID, queue.Answer{Action: "choose", Choice: "A"})
+	if !errors.Is(err, queue.ErrNotRecorded) {
+		t.Fatalf("err = %v", err)
+	}
+	if got.Status != queue.StatusAnswered || got.Delivery.State != queue.DeliveryDelivered || len(fs.sent) != 1 {
+		t.Fatalf("got = %+v sent = %q", got, fs.sent)
+	}
+}
