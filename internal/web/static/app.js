@@ -376,7 +376,8 @@ document.addEventListener("keydown", async (ev) => {
   } else if (k === "o" && it.evidence?.length) window.open(evidenceURL(it, it.evidence[0]), "_blank", "noopener");
   else if (k === "d" && it.delivery?.state === "undelivered") {
     const r = await post(`${itemPath(it)}/redeliver`);
-    if (r) { toast(r.delivery.state === "delivered" ? "送り直した" : `まだ届かない: ${r.delivery.error}`); await loadDetail(); loadList(); }
+    // delivery が無いのは、送っている間に AI が返事をしたとき。返事が来たので届いている
+    if (r) { toast(!r.delivery || r.delivery.state === "delivered" ? "送り直した" : `まだ届かない: ${r.delivery.error}`); await loadDetail(); loadList(); }
   }
 });
 

@@ -143,7 +143,8 @@ func (m Model) updateQueue(key string) (tea.Model, tea.Cmd) {
 		m.busy = true
 		return m, m.run(func() (string, error) {
 			got, err := m.svc.Redeliver(context.Background(), org, id)
-			if err == nil && got.Delivery.State != queue.DeliveryDelivered {
+			// Delivery が nil なのは、送っている間に AI が返事をしたとき。返事が来たので届いている
+			if err == nil && got.Delivery != nil && got.Delivery.State != queue.DeliveryDelivered {
 				return "まだ届かない: " + got.Delivery.Error, nil
 			}
 			return "送り直した", err

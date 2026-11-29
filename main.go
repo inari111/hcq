@@ -453,6 +453,11 @@ func cmdRedeliver(args []string) error {
 		if err != nil {
 			return err
 		}
+		// Delivery が nil なのは、送っている間に AI が返事をしたとき。返事が来たので届いている
+		if it.Delivery == nil {
+			fmt.Println(queue.DeliveryDelivered)
+			return nil
+		}
 		fmt.Println(it.Delivery.State, it.Delivery.Error)
 		return nil
 	}

@@ -197,7 +197,8 @@ func (s *Service) RedeliverAll(ctx context.Context, org string) (int, error) {
 		if err != nil {
 			return left, err
 		}
-		if got.Delivery.State != queue.DeliveryDelivered {
+		// Delivery が nil なのは、送っている間に AI が返事をしたとき。返事が来たので届いている
+		if d := got.Delivery; d != nil && d.State != queue.DeliveryDelivered {
 			left++
 		}
 	}

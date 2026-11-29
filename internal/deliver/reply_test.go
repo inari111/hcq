@@ -147,3 +147,33 @@ func TestLateReplyResultKeepsAnswerUndelivered(t *testing.T) {
 		t.Fatalf("delivery = %+v", got.Delivery)
 	}
 }
+
+// 打ち返しを送り直している間に AI が返事をすると、配達の印は消える（返事が来たので届いている）。
+// 送り直しの結果は、その項目を届いたものとして数える
+func TestRedeliverWhenAgentRepliesMidSend(t *testing.T) {
+	svc, fs, it := setup(t)
+	fs.err = errors.New("exit 3 not_found")
+	if _, err := svc.Reply(context.Background(), "acme", it.ID, "B の SQL は？", "tui"); err != nil {
+		t.Fatal(err)
+	}
+	ss := &slowFirstSender{started: make(chan struct{}), release: make(chan struct{})}
+	svc.Sender = ss
+	type result struct {
+		left int
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		left, err := svc.RedeliverAll(context.Background(), "acme")
+		done <- result{left, err}
+	}()
+	<-ss.started
+	st, _ := svc.Queues.Store("acme")
+	if _, err := st.AgentReply(it.ID, queue.ReplyInput{Message: "2 本"}); err != nil {
+		t.Fatal(err)
+	}
+	close(ss.release)
+	if got := <-done; got.err != nil || got.left != 0 {
+		t.Fatalf("left = %d err = %v", got.left, got.err)
+	}
+}
