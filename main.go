@@ -110,7 +110,8 @@ func (w *where) resolve() (*queue.Registry, string, error) {
 		}
 		root = filepath.Join(home, ".claude", "commander")
 	}
-	return &queue.Registry{Root: root}, org, nil
+	reg := &queue.Registry{Root: root}
+	return reg, reg.Canonical(org), nil
 }
 
 // store は 1 つの org のキューを返す。org が無ければ、キューがある org の一覧を添えてエラーにする

@@ -143,3 +143,19 @@ func TestGetShowsMultilineComment(t *testing.T) {
 		t.Fatalf("JSON のコメント = %+v", got.Answer)
 	}
 }
+
+// org は大文字小文字を無視して <HCQ_ROOT> の下のディレクトリ名に当て、その綴りで扱う。
+// 渡された綴りのまま使うと、項目の org や依頼を閉じた知らせの送り先がディレクトリ名とずれ、
+// 大文字小文字を区別しないファイルシステムでも hcq plan ls のように完全一致で比べるコマンドが通らない
+func TestOrgMatchesDirIgnoringCase(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "acme", "queue"), 0o700)
+	setEnv(t, root)
+	if _, org, err := (&where{org: "ACME"}).resolve(); err != nil || org != "acme" {
+		t.Fatalf("org = %q err = %v", org, err)
+	}
+	// 当たるディレクトリが無い org は、エラーの文に出すためそのまま残す
+	if _, org, err := (&where{org: "Example"}).resolve(); err != nil || org != "Example" {
+		t.Fatalf("org = %q err = %v", org, err)
+	}
+}

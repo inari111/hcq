@@ -40,6 +40,8 @@ mkdir -p ~/.claude/commander/<org>/queue
 | `HCQ_ROOT=<パス>` | org のディレクトリが並ぶ場所。既定は `~/.claude/commander`（`<HCQ_ROOT>/<org>/queue` を見る） |
 | `--dir <パス>` / `HCQ_DIR=<パス>` | そのディレクトリ 1 つだけをキューとして扱う。このときは org の指定が要らない。テストや手元の確認用 |
 
+org の名前は、大文字小文字を無視して `<HCQ_ROOT>` の下のディレクトリ名に当て、ディレクトリ名の綴りで扱います（`--org HaClose` でも、ディレクトリが `haclose` なら `haclose`）。ブラウザの URL の `?org=` も同じです。
+
 ### org を指定しなかったとき
 
 既定の org はありません。

@@ -147,7 +147,7 @@ func writeErr(w http.ResponseWriter, err error) {
 
 func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	items, err := s.svc.Queues.List(q.Get("org"), queue.Filter{All: q.Get("all") == "1"})
+	items, err := s.svc.Queues.List(s.svc.Queues.Canonical(q.Get("org")), queue.Filter{All: q.Get("all") == "1"})
 	if err != nil {
 		writeErr(w, err)
 		return

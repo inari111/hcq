@@ -298,3 +298,23 @@ func TestListItemsHasQueueOrgs(t *testing.T) {
 		t.Fatalf("got = %+v", got)
 	}
 }
+
+// ?org= は大文字小文字を無視して org のディレクトリ名に当てる。キューだけ通って
+// 進行中とプランが「キューが無い」になったり、項目の org が URL の綴りになったりしない
+func TestScopeOrgIgnoresCase(t *testing.T) {
+	s, _, _, m := setupProgress(t)
+	hdr := headers(m)
+	w := do(s, "GET", "/api/items?org=ACME", "", hdr)
+	var list struct {
+		Items []queue.Item `json:"items"`
+	}
+	json.Unmarshal(w.Body.Bytes(), &list)
+	if w.Code != http.StatusOK || len(list.Items) != 1 || list.Items[0].Org != "acme" {
+		t.Fatalf("items code = %d body = %s", w.Code, w.Body)
+	}
+	for _, p := range []string{"/api/requests?org=ACME", "/api/plans?org=ACME"} {
+		if w := do(s, "GET", p, "", hdr); w.Code != http.StatusOK {
+			t.Fatalf("%s code = %d body = %s", p, w.Code, w.Body)
+		}
+	}
+}

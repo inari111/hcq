@@ -74,7 +74,7 @@ func (s *Server) listRequests(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	org := q.Get("org")
+	org := s.svc.Queues.Canonical(q.Get("org"))
 	if err := s.checkScope(org); err != nil {
 		writeErr(w, err)
 		return
@@ -182,7 +182,7 @@ func (s *Server) listPlans(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	org := q.Get("org")
+	org := s.svc.Queues.Canonical(q.Get("org"))
 	if err := s.checkScope(org); err != nil {
 		writeErr(w, err)
 		return
