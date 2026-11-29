@@ -288,3 +288,20 @@ func TestListSkipsHalfWrittenItems(t *testing.T) {
 		t.Fatalf("items=%d err=%v", len(items), err)
 	}
 }
+
+// rename に失敗しても一時ファイルを残さない。残ると、キューのディレクトリに .tmp-* が溜まる
+func TestWriteFileAtomicRemovesTempOnRenameFailure(t *testing.T) {
+	dir := t.TempDir()
+	// 置き換え先を中身のあるディレクトリにして、rename を失敗させる
+	target := filepath.Join(dir, "item.json")
+	if err := os.MkdirAll(filepath.Join(target, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeFileAtomic(target, []byte("{}")); err == nil {
+		t.Fatal("rename が通った")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("一時ファイルが残った: %v", entries)
+	}
+}

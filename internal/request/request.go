@@ -48,7 +48,7 @@ type Request struct {
 	Summary string `json:"summary,omitempty"`
 	State   string `json:"state"`
 	Plan    string `json:"plan,omitempty"` // プランの md の絶対パス
-	// Items は紐づいたキューの項目の id（hcq add --req）。item.json には書かない
+	// Items は紐づいたキューの項目の id（hcq req link）。item.json には書かない
 	Items     []string  `json:"items,omitempty"`
 	Notes     []Note    `json:"notes,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
