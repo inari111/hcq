@@ -159,3 +159,13 @@ func TestOrgMatchesDirIgnoringCase(t *testing.T) {
 		t.Fatalf("org = %q err = %v", org, err)
 	}
 }
+
+// --status の綴り違いはエラーにする。何も出さずに 0 で終わると、司令塔は「処理していない回答は無い」と受け取る
+func TestLsRejectsUnknownStatus(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "acme", "queue"), 0o700)
+	setEnv(t, root)
+	if err := run([]string{"ls", "--org", "acme", "--status", "answerd"}); err == nil || !strings.Contains(err.Error(), "--status") {
+		t.Fatalf("err = %v", err)
+	}
+}

@@ -591,7 +591,7 @@ hcq ls --org acme --json                                # JSON で出す
 20261112-1404-blog-02  P2 user-action blog PR #1 に返信を投稿する
 ```
 
-`--status` には `open` / `answered` / `closed` を指定します。司令塔は起動したときに `--status answered --from <org>` を打ち、処理していない回答が残っていないかを確かめます。
+`--status` には `open` / `answered` / `closed` を指定します（ほかの値はエラーになります）。司令塔は起動したときに `--status answered --from <org>` を打ち、処理していない回答が残っていないかを確かめます。
 
 ### 読む（get）と処理済みにする（close）
 

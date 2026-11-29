@@ -276,6 +276,9 @@ func cmdLs(args []string) error {
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
+	if f.Status != "" && f.Status != queue.StatusOpen && f.Status != queue.StatusAnswered && f.Status != queue.StatusClosed {
+		return fmt.Errorf("--status は open / answered / closed のどれか（%q は使えない）", f.Status)
+	}
 	if f.Turn != "" && f.Turn != queue.TurnUser && f.Turn != queue.TurnAgent {
 		return fmt.Errorf("--turn は user か agent（%q は使えない）", f.Turn)
 	}
