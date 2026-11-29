@@ -66,14 +66,16 @@ func (s *Store) readThread(id string) ([]ThreadEntry, error) {
 	var th []ThreadEntry
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(make([]byte, 0, 64*1024), 16<<20)
-	for n := 1; sc.Scan(); n++ {
+	for sc.Scan() {
 		line := bytes.TrimSpace(sc.Bytes())
 		if len(line) == 0 {
 			continue
 		}
+		// 読めない行は、追記の途中で落ちて切れた行。その発言は書き終わっていないので飛ばす。
+		// エラーにすると、この項目のある一覧（org と all）が全部読めなくなる
 		var e ThreadEntry
 		if err := json.Unmarshal(line, &e); err != nil {
-			return nil, fmt.Errorf("%s/%s の %d 行目: %w", id, threadFile, n, err)
+			continue
 		}
 		th = append(th, e)
 	}
@@ -90,9 +92,26 @@ func (s *Store) appendThread(id string, e ThreadEntry) error {
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, threadFile), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(filepath.Join(dir, threadFile), os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
+	}
+	// 前の追記が途中で切れて改行で終わっていなければ、改行を足してから書く。
+	// 続けて書くと、この発言も切れた行と同じ行に入り、一緒に読めなくなる
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return err
+	}
+	if n := st.Size(); n > 0 {
+		last := make([]byte, 1)
+		if _, err := f.ReadAt(last, n-1); err != nil {
+			f.Close()
+			return err
+		}
+		if last[0] != '\n' {
+			b = append([]byte{'\n'}, b...)
+		}
 	}
 	if _, err := f.Write(append(b, '\n')); err != nil {
 		f.Close()

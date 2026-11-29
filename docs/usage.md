@@ -717,6 +717,8 @@ hcq reply <id> --org acme --from acme --message "B を推奨に変えた" \
 <queue>/<id>/thread.jsonl
 ```
 
+追記の途中で落ちて行が切れたときは、読むときにその行を飛ばします（書き終わっていない発言として扱う）。次の発言は新しい行に書きます。
+
 どちらの番かは保存せず、最後の発言から決めます（最後が user なら AI の番）。`item.json` には書かないので、古いバイナリの `hcq tui` / `serve` が項目を書き換えても、やり取りは消えません。`decisions.jsonl` には、今までどおり最終の回答だけを書きます。
 
 ## 7. プランの TODO（hcq plan）

@@ -41,7 +41,7 @@ Queues live at `<HCQ_ROOT>/<org>/queue`. The default value of `HCQ_ROOT` is `~/.
 <queue>/decisions.jsonl   Decision log (one reply per line)
 ```
 
-hcq stores items on disk without a database. Each item gets its own directory, so concurrent submissions do not collide. Before accepting a reply, hcq takes a per-item `flock` and checks the item's status. If the TUI and browser submit a reply at the same time, only one is accepted. File updates are written to a temporary file and applied with `rename`.
+hcq stores items on disk without a database. Each item gets its own directory, so concurrent submissions do not collide. Before accepting a reply, hcq takes a per-item `flock` and checks the item's status. If the TUI and browser submit a reply at the same time, only one is accepted. The conversation log (`thread.jsonl`) and the decision log (`decisions.jsonl`) are appended to in place; every other file is written to a temporary file and applied with `rename`. If a crash cuts a `thread.jsonl` line short, hcq skips that line when reading and writes the next entry on a new line.
 
 IDs are unique within a queue, so each item is identified by its organization and ID. When reading `item.json`, hcq uses the queue's organization, so older items without an `org` field still work.
 

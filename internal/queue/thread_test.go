@@ -217,3 +217,30 @@ func ids(items []Item) []string {
 	}
 	return out
 }
+
+// やり取りの追記の途中で落ち、最後の行が途中で切れていても、その項目と一覧は読める。
+// 次の発言は新しい行に書き、切れた行に続けて書いて一緒に壊さない
+func TestTornThreadLineKeepsItemReadable(t *testing.T) {
+	s := newTestStore(t)
+	it, _ := s.Add(decisionInput())
+	if _, err := s.Reply(it.ID, "B の SQL は？", "tui"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(s.Dir, it.ID, threadFile), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"role":"agent","te`)
+	f.Close()
+
+	if items, err := s.List(Filter{}); err != nil || len(items) != 1 {
+		t.Fatalf("items = %d err = %v", len(items), err)
+	}
+	if _, err := s.AgentReply(it.ID, ReplyInput{Message: "2 本"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := s.Get(it.ID)
+	if err != nil || len(got.Thread) != 2 || got.Thread[1].Text != "2 本" || got.Turn != TurnUser {
+		t.Fatalf("thread = %+v err = %v", got.Thread, err)
+	}
+}
