@@ -72,7 +72,7 @@ func (m Model) updateRequests(key string) (tea.Model, tea.Cmd) {
 	}
 	org, id, title := r.Org, r.ID, r.Title
 	if m.columnBlind() && key == "x" {
-		m.status = "Enter で詳細を開いてから閉じる"
+		m.status = keyName(actOpen) + " で詳細を開いてから閉じる"
 		return m, nil
 	}
 	switch {

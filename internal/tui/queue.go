@@ -57,7 +57,7 @@ func (m Model) updateQueue(key string) (tea.Model, tea.Cmd) {
 	key2 := itemKey(it.Org, it.ID)
 	// 1 列で詳細がどこにも見えていない（高さが足りない）ときは、中身を見ずに回答しないよう、回答と入力のキーを効かせない
 	if m.columnBlind() && answerKey(key) {
-		m.status = "Enter で詳細を開いてから回答する"
+		m.status = keyName(actOpen) + " で詳細を開いてから回答する"
 		return m, nil
 	}
 	switch {

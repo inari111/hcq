@@ -2,14 +2,15 @@
 //
 // ファイルの分け方:
 //
-//	tui.go       Model、読み込み、Update、区画をまたぐキー
+//	tui.go       Model、読み込み、Update
 //	agents.go    エージェントの区画（hc の terminal の木・詳細・hc attach）
 //	queue.go     キューの区画（一覧・詳細・回答と打ち返し）
 //	requests.go  進行中の区画（依頼の一覧・詳細・閉じる）
 //	plans.go     プランの区画（一覧・詳細・md を開く）
 //	layout.go    画面の組み立て（ダッシュボードとタブ）、ヘッダー、入力欄
 //	column.go    1 列の画面（区画を縦に並べ、Enter で詳細を開く）と、並べ方の決め方
-//	scroll.go    詳細のスクロール（詳細の大きさ、出している範囲、動かすキー）
+//	scroll.go    詳細のスクロール（詳細の大きさ、出している範囲）
+//	keymap.go    どの区画でも効くキーと操作の表。キーを受ける分岐と、キー一覧・画面のキーの案内はこの表から引く
 //	help.go      キー一覧
 package tui
 
@@ -327,7 +328,7 @@ func (m Model) switchOrg(delta int) (tea.Model, tea.Cmd) {
 	return m, m.reloadAll()
 }
 
-// switchPane は区画を delta だけ動かす（v / V）。エージェントの区画に移ったら、選んでいる行の画面を読む
+// switchPane は区画を delta だけ動かす（actNextPane / actPrevPane）。エージェントの区画に移ったら、選んでいる行の画面を読む
 func (m Model) switchPane(delta int) (Model, tea.Cmd) {
 	ps := m.panes()
 	i := 0
@@ -484,55 +485,9 @@ func (m Model) updateNormal(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if key != "x" {
 		m.closeArm = ""
 	}
-	switch key {
-	case "q", "ctrl+c":
-		return m, tea.Quit
-	case "esc":
-		// 詳細の位置は残す。下の区画と広げた画面で、読んでいたところを続けて読める
-		m.open = false
-		return m, nil
-	case "enter":
-		// 1 列では、選んでいる項目の詳細を列いっぱいに開く。下の区画で読んでいた位置から出す
-		if m.columnList() {
-			m.open = true
-		}
-		return m, nil
-	case "L":
-		return m.toggleLayout(), nil
-	}
-	// 詳細を動かすキー。1 列で詳細を広げているときは j / k も詳細を動かすので、一覧の移動より先に見る
-	if next, ok := m.updateScroll(key); ok {
-		return next, nil
-	}
-	switch key {
-	case "j", "down":
-		return m.move(1)
-	case "k", "up":
-		return m.move(-1)
-	case "n", "p":
-		// 広げた詳細では j / k が詳細を動かすので、前後の項目へは n / p で移る（詳細は先頭から出す）。
-		// ふだんの画面では j / k で移れるので、n / p は効かせない
-		if !m.detailOpen() {
-			return m, nil
-		}
-		if key == "n" {
-			return m.move(1)
-		}
-		return m.move(-1)
-	case "?":
-		m.help = true
-		return m, nil
-	case "tab":
-		m.showAll = !m.showAll
-		return m, m.reloadAll()
-	case "]", "right":
-		return m.switchOrg(1)
-	case "[", "left":
-		return m.switchOrg(-1)
-	case "v":
-		return m.switchPane(1)
-	case "V":
-		return m.switchPane(-1)
+	// どの区画でも効くキー（keymap.go の表）を先に引き、無ければ選んでいる区画のキーとして渡す
+	if a, ok := m.keyAction(key); ok {
+		return m.do(a)
 	}
 	switch m.focus {
 	case paneAgents:

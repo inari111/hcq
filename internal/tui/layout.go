@@ -122,9 +122,10 @@ func (m Model) header() string {
 	if m.layoutKind() == layoutTabs && len(m.panes()) > 1 {
 		s += m.paneTabs() + "  "
 	}
-	keys := "  [ ] で org 切り替え · ? でキー一覧"
+	keys := "  " + keyPair(actPrevOrg, actNextOrg) + " で org 切り替え · " + keyName(actHelp) + " でキー一覧"
 	if len(m.panes()) > 1 {
-		keys = "  v 区画 · [ ] org · L 列 · ? キー"
+		keys = "  " + keyPair(actNextPane, actPrevPane) + " 区画 · " + keyPair(actPrevOrg, actNextOrg) + " org · " +
+			keyName(actToggleLayout) + " 列 · " + keyName(actHelp) + " キー"
 	}
 	one := s + m.orgTabs() + stMuted.Render("  "+counts+keys)
 	cut := lipgloss.NewStyle().MaxWidth(m.width)
@@ -288,7 +289,7 @@ func (m Model) dashboardView(h int) string {
 	left := m.paneStack(leftW, h)
 	title := "詳細 · " + paneName(m.focus)
 	if note := m.detailNote(); note != "" {
-		title += "（" + note + " · J / K で上下）"
+		title += "（" + note + " · " + scrollHint() + "）"
 	}
 	right := box(title, m.detailRows(), rightW, h, false)
 
@@ -329,7 +330,7 @@ func (m Model) tabsView(h int) string {
 	dw, dh, _ := m.detailSize()
 	detail := m.paneDetail(m.focus, dw, dh)
 	if note := m.detailNote(); note != "" {
-		detail = strings.Join(padRows(strings.Split(detail, "\n"), 0, dh), "\n") + "\n" + stMuted.Render(truncate(note+"（J / K で上下）", dw))
+		detail = strings.Join(padRows(strings.Split(detail, "\n"), 0, dh), "\n") + "\n" + stMuted.Render(truncate(note+"（"+scrollHint()+"）", dw))
 	}
 	right := lipgloss.NewStyle().Width(rightW).PaddingLeft(1).Render(detail)
 	return lipgloss.JoinHorizontal(lipgloss.Top, left, right)

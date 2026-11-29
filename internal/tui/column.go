@@ -104,10 +104,10 @@ func (m Model) columnBlind() bool {
 func (m Model) toggleLayout() Model {
 	if m.layoutKind() == layoutColumn {
 		m.layout = LayoutWide
-		m.status = "ダッシュボード（一覧と詳細の 2 列）にした。L で 1 列に戻す"
+		m.status = "ダッシュボード（一覧と詳細の 2 列）にした。" + keyName(actToggleLayout) + " で 1 列に戻す"
 	} else {
 		m.layout = LayoutColumn
-		m.status = "1 列にした。一番下に詳細、Enter で広げ、Esc で戻る。L でダッシュボードに戻す"
+		m.status = "1 列にした。一番下に詳細、" + keyName(actOpen) + " で広げ、" + keyName(actClose) + " で戻る。" + keyName(actToggleLayout) + " でダッシュボードに戻す"
 	}
 	m.open, m.scroll = false, 0
 	if k := m.layoutKind(); k == layoutTabs {
@@ -238,7 +238,7 @@ func (m Model) paneStack(w, h int) []string {
 func (m Model) columnStack(w, h int) []string {
 	note := ""
 	if !m.columnDetailShown() {
-		note = "  Enter で開く"
+		note = "  " + keyName(actOpen) + " で開く"
 	}
 	return m.renderStack(m.stackParts(w, h, m.focus, true), w, note)
 }
@@ -261,9 +261,9 @@ func (m Model) columnView(h int) string {
 		// 続きがあるときは、位置と動かすキーを「Enter で広げる」より前に置く（狭い幅で切れるのは後ろから）
 		title := "詳細 · " + paneName(m.focus)
 		if note := m.detailNote(); note != "" {
-			title += "（" + note + " · J / K で上下）"
+			title += "（" + note + " · " + scrollHint() + "）"
 		}
-		title += "  Enter で広げる"
+		title += "  " + keyName(actOpen) + " で広げる"
 		lines = append(lines, box(title, m.detailRows(), m.width, dh, false)...)
 		return strings.Join(lines, "\n")
 	}
@@ -271,7 +271,8 @@ func (m Model) columnView(h int) string {
 	if note := m.detailNote(); note != "" {
 		title += "（" + note + "）"
 	}
-	title += "  Esc で一覧 · j / k で上下 · n / p で前後"
+	title += "  " + keyName(actClose) + " で一覧 · " + keyBoth(actLineDown, actLineUp) + " で上下 · " +
+		keyBoth(actNextItem, actPrevItem) + " で前後"
 	return strings.Join(box(title, m.detailRows(), m.width, h, true), "\n")
 }
 
