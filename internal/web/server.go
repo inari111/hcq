@@ -324,9 +324,12 @@ func ListenAndServe(ctx context.Context, svc *deliver.Service, src *overview.Sou
 	}
 	s.WithSource(src)
 	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// 送っている途中の配達があれば、結果を書き終えるまで待つ。先に戻るとプロセスが終わり、pending のまま残る
+		sctx, cancel := context.WithTimeout(context.Background(), queue.SendTimeout+5*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
@@ -336,5 +339,7 @@ func ListenAndServe(ctx context.Context, svc *deliver.Service, src *overview.Sou
 	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	// Serve は Shutdown を呼んだ時点で戻るので、Shutdown が終わるのを待つ
+	<-stopped
 	return nil
 }

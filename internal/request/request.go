@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/inari111/hcq/internal/queue"
 )
 
 // 依頼の状態
@@ -156,6 +158,9 @@ func (s *Store) read(path string) (Request, error) {
 	}
 	if s.Org != "" {
 		r.Org = s.Org
+	}
+	if d := r.Delivery; d != nil && queue.Abandoned(d.State, d.At, s.now()) {
+		d.State, d.Error = DeliveryUndelivered, queue.AbandonedError
 	}
 	return r, nil
 }

@@ -428,6 +428,9 @@ func (s *Store) read(id string) (Item, error) {
 	if s.Org != "" {
 		it.Org = s.Org
 	}
+	if d := it.Delivery; d != nil && Abandoned(d.State, d.At, s.Now()) {
+		d.State, d.Error = DeliveryUndelivered, AbandonedError
+	}
 	th, err := s.readThread(id)
 	if err != nil {
 		return Item{}, err

@@ -88,3 +88,29 @@ func TestCloseNotFound(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// 閉じた知らせを送っている途中でプロセスが終わり、pending のまま残った依頼は、未配達として送り直す。
+// 残したままだと既定の一覧から消え、id を知らなければ送り直せない
+func TestRedeliverAbandonedClose(t *testing.T) {
+	s, now := newStore(t)
+	r, _ := s.Add(AddInput{Title: "記事 API の移行"})
+	if _, err := s.update(r.ID, func(r *Request) error {
+		r.State = StateDone
+		r.Delivery = &Delivery{To: "acme", State: DeliveryPending, At: *now}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Get(r.ID); got.Undelivered() {
+		t.Fatal("送っている最中の依頼を未配達にした")
+	}
+
+	*now = t0.Add(time.Hour)
+	if got, _ := s.Get(r.ID); !got.Undelivered() {
+		t.Fatalf("delivery = %+v", got.Delivery)
+	}
+	f := &fakeSender{}
+	if left, err := s.RedeliverAll(context.Background(), f); err != nil || left != 0 || len(f.sent) != 1 {
+		t.Fatalf("left = %d err = %v sent = %q", left, err, f.sent)
+	}
+}

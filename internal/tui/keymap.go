@@ -144,6 +144,11 @@ func (m Model) do(a action) (tea.Model, tea.Cmd) {
 	case actHelp:
 		m.help = true
 	case actQuit:
+		// 送っている途中で終わると、配達の結果を書けずに pending のまま残る
+		if m.busy {
+			m.status = "送っている途中。送り終わってから閉じる"
+			return m, nil
+		}
 		return m, tea.Quit
 	}
 	return m, nil

@@ -205,7 +205,7 @@ func (s *Service) RedeliverAll(ctx context.Context, org string) (int, error) {
 func (s *Service) deliver(ctx context.Context, st *queue.Store, it queue.Item) (queue.Item, error) {
 	timeout := s.Timeout
 	if timeout == 0 {
-		timeout = 30 * time.Second
+		timeout = queue.SendTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()

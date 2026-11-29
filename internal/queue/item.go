@@ -23,6 +23,22 @@ const (
 	DeliveryNoTarget    = "no-target" // from が空で送り先が無い
 )
 
+// SendTimeout は hc send 1 回を待つ時間。過ぎたら送るのをやめて undelivered を書く
+const SendTimeout = 30 * time.Second
+
+// PendingLimit を過ぎても pending の配達は、送っていたプロセスが結果を書く前に終わったもの（ctrl+c や kill）。
+// 時間切れでも結果は書くので、SendTimeout より長く待てば、まだ送っている最中のものと取り違えない
+const PendingLimit = 2 * SendTimeout
+
+// AbandonedError は、送っている途中で終わった配達に付ける理由
+const AbandonedError = "送っている途中で hcq が終わった"
+
+// Abandoned は、送っている途中でプロセスが終わり pending のまま残った配達かを返す。
+// 読むときに undelivered に直さないと、送り直しの対象にも未配達の印にもならず、届かないまま残る
+func Abandoned(state string, at, now time.Time) bool {
+	return state == DeliveryPending && now.Sub(at) > PendingLimit
+}
+
 type Option struct {
 	Key         string `json:"key"`
 	Label       string `json:"label"`
