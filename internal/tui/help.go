@@ -1,24 +1,40 @@
 package tui
 
-const helpText = `キー操作（どの区画でも）
-  j / k      次 / 前（選んでいる区画の中で）
-  J / K      詳細を 5 行下 / 上へ
-  ctrl+d / ctrl+u  詳細を半画面下 / 上へ（PgDn / PgUp でも動く）
-  v / V      区画を移る（エージェント → 進行中 → キュー。--plans で開いたときはプランも）。狭い画面ではタブを移る
-  L          ダッシュボード（一覧と詳細の 2 列）と 1 列を切り替える
-  Enter      1 列のとき、一番下の詳細を列いっぱいに広げる
-  Esc        1 列のとき、広げた詳細を閉じて、ふだんの画面に戻る
-  [ / ]      表示する org を切り替える（all → org1 → org2 …）。← → でも動く
-  tab        回答済み・後回し・完了した依頼・終わった terminal（--plans のときは終わったプランも）を表示
-  ?          この一覧
-  q          終わる
+import (
+	"strings"
 
-広げた詳細（1 列で Enter の後）
-  j / k      詳細を 1 行下 / 上へ（↓ ↑ でも動く）
-  g / G      詳細の先頭 / 末尾へ（Home / End でも動く）
-  n / p      次 / 前の項目の詳細へ（詳細は先頭から出る）
+	"github.com/charmbracelet/x/ansi"
+)
 
-キュー（回答のキーはキューの区画でだけ効く）
+// helpText はキー一覧（? で出す）。どの区画でも効くキーと広げた詳細のキーは、keymap.go の表から作る
+var helpText = keySection("キー操作（どの区画でも）", normalKeys) + "\n" +
+	keySection("広げた詳細（1 列で Enter の後）", openKeys) + "\n" +
+	paneHelp
+
+// keySection はキー一覧の 1 節。1 行に、主なキーと説明と、別のキー（「でも動く」）を並べる
+func keySection(title string, rows []keyRow) string {
+	var b strings.Builder
+	b.WriteString(title + "\n")
+	for _, r := range rows {
+		var main, alt []string
+		for _, bd := range r.binds {
+			main = append(main, keyLabel(bd.keys[0]))
+			for _, k := range bd.keys[1:] {
+				alt = append(alt, keyLabel(k))
+			}
+		}
+		label := strings.Join(main, " / ")
+		line := "  " + label + strings.Repeat(" ", max(2, 11-ansi.StringWidth(label))) + r.help
+		if len(alt) > 0 {
+			line += "（" + strings.Join(alt, " / ") + " でも動く）"
+		}
+		b.WriteString(line + "\n")
+	}
+	return b.String()
+}
+
+// paneHelp は区画ごとのキーと入力欄のキー。これらは区画の update が項目の状態を見て受ける
+const paneHelp = `キュー（回答のキーはキューの区画でだけ効く）
   1〜9       選択肢を選んで回答（decision）
   a          承認・実行した・既読
   r          差し戻す（理由を書いて Enter）

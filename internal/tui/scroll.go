@@ -88,36 +88,3 @@ func (m Model) halfPage() int {
 	_, h, _ := m.detailSize()
 	return max(1, h/2)
 }
-
-// updateScroll は詳細を動かすキーを受ける。動かすキーでなければ handled を false で返す。
-//
-//   - どの並べ方でも: J / K で 5 行、ctrl+d / ctrl+u と PgDn / PgUp で半画面
-//   - 1 列で詳細を列いっぱいに開いているときだけ: j / k と ↓ / ↑ で 1 行、g / G で先頭 / 末尾
-//     （ふだんの画面の j / k と ↑ ↓ は一覧を動かす）
-func (m Model) updateScroll(key string) (Model, bool) {
-	switch key {
-	case "J":
-		return m.scrollDetail(5), true
-	case "K":
-		return m.scrollDetail(-5), true
-	case "ctrl+d", "pgdown":
-		return m.scrollDetail(m.halfPage()), true
-	case "ctrl+u", "pgup":
-		return m.scrollDetail(-m.halfPage()), true
-	}
-	if !m.detailOpen() {
-		return m, false
-	}
-	switch key {
-	case "j", "down":
-		return m.scrollDetail(1), true
-	case "k", "up":
-		return m.scrollDetail(-1), true
-	case "g", "home":
-		m.scroll = 0
-		return m, true
-	case "G", "end":
-		return m.scrollDetail(1 << 30), true
-	}
-	return m, false
-}
