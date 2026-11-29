@@ -209,7 +209,7 @@ func cmdReqLs(args []string) error {
 		}
 	}
 	for _, c := range b.Unlinked {
-		fmt.Printf("依頼に紐づかない子: %s  %s\n", c.Label(), childState(c))
+		fmt.Printf("依頼に紐づかない子: %s  %s%s\n", c.Label(), childState(c), unknownRequest(c))
 	}
 	if b.HCError != "" {
 		fmt.Printf("hc から読めない: %s\n", b.HCError)
@@ -256,4 +256,13 @@ func childState(t hc.Terminal) string {
 		return "live"
 	}
 	return t.Status
+}
+
+// unknownRequest は、紐づかない子に hcq.req のラベルが付いていれば、その値を添える。
+// 打ち間違えた id のまま付け直さないと、子はどの依頼にも出ない
+func unknownRequest(t hc.Terminal) string {
+	if v := t.Labels[request.LabelKey]; v != "" {
+		return "（hcq.req=" + v + " の依頼が無い）"
+	}
+	return ""
 }

@@ -504,10 +504,12 @@ function renderRequestList() {
       el("div", { class: "sub" }, kids)));
   }
   if (st.unlinked.length) {
-    list.append(el("div", { class: "section-title" }, "依頼に紐づかない子（hcq.req のラベルが無い）"));
+    list.append(el("div", { class: "section-title" }, "依頼に紐づかない子（hcq.req のラベルが無いか、当たる依頼が無い）"));
     for (const c of st.unlinked) {
+      const req = c.labels?.["hcq.req"];
       list.append(el("div", { class: "row static" },
-        el("div", { class: "meta" }, state.org ? null : el("span", { class: "org" }, c.labels?.org || ""), el("span", {}, childState(c))),
+        el("div", { class: "meta" }, state.org ? null : el("span", { class: "org" }, c.labels?.org || ""), el("span", {}, childState(c)),
+          req ? el("span", { class: "tag warn" }, `hcq.req=${req} の依頼が無い`) : null),
         el("div", { class: "title" }, c.name || c.address),
         c.title ? el("div", { class: "sub" }, c.title) : null));
     }

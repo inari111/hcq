@@ -200,3 +200,24 @@ func TestLoadPlans(t *testing.T) {
 		t.Fatalf("Plans が nil: %+v %v", ps, err)
 	}
 }
+
+// 既定の一覧（済んだ依頼を出さない）でも、済んだ依頼の子は紐づかない子に出さない。
+// 当たらない id の子だけを出す
+func TestLoadRequestsUnlinkedJudgesAgainstAllRequests(t *testing.T) {
+	s, f, _ := newSource(t)
+	done := mustAdd(t, s, "inari111", "済んだ依頼")
+	if _, err := s.CloseRequest(context.Background(), "inari111", done.ID, "tui"); err != nil {
+		t.Fatal(err)
+	}
+	f.Terminals = []hc.Terminal{
+		{Address: "t1", Name: "inari111-old", State: "live", Labels: map[string]string{"org": "inari111", request.LabelKey: done.ID}},
+		{Address: "t2", Name: "inari111-typo", State: "live", Labels: map[string]string{"org": "inari111", request.LabelKey: "20990101-0000-01"}},
+	}
+	b, err := s.LoadRequests(context.Background(), "inari111", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(b.Unlinked) != 1 || b.Unlinked[0].Address != "t2" {
+		t.Fatalf("unlinked = %+v", b.Unlinked)
+	}
+}

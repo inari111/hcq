@@ -40,10 +40,12 @@ func TestReqAddSetDoneLs(t *testing.T) {
 	f.Terminals = []hc.Terminal{
 		{Address: "t6h", Name: "acme-migrate", State: "live", Status: "working", Labels: map[string]string{"org": "acme", request.LabelKey: id}},
 		{Address: "t6j", Name: "acme-forgot", State: "live", Status: "done", Labels: map[string]string{"org": "acme"}},
+		{Address: "t6k", Name: "acme-typo", State: "live", Status: "working", Labels: map[string]string{"org": "acme", request.LabelKey: "20990101-0000-01"}},
 	}
 
 	out := capture(t, func() error { return cmdReq([]string{"ls", "--org", "acme"}) })
-	for _, want := range []string{id + "  作業中", "記事 API の移行", "    子 acme-migrate  working\n", "依頼に紐づかない子: acme-forgot  done\n"} {
+	for _, want := range []string{id + "  作業中", "記事 API の移行", "    子 acme-migrate  working\n", "依頼に紐づかない子: acme-forgot  done\n",
+		"依頼に紐づかない子: acme-typo  working（hcq.req=20990101-0000-01 の依頼が無い）\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("ls に %q が無い:\n%s", want, out)
 		}
@@ -86,7 +88,7 @@ func TestReqAddSetDoneLs(t *testing.T) {
 		t.Fatalf("json = %+v", got)
 	}
 	// 済んだ依頼の子は「紐づかない子」に出さない
-	if len(got.Unlinked) != 1 || got.Unlinked[0].Name != "acme-forgot" || got.HCError != "" {
+	if len(got.Unlinked) != 2 || got.Unlinked[0].Name != "acme-forgot" || got.Unlinked[1].Name != "acme-typo" || got.HCError != "" {
 		t.Fatalf("unlinked = %+v hc_error = %q", got.Unlinked, got.HCError)
 	}
 }
