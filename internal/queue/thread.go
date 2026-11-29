@@ -227,6 +227,8 @@ func (s *Store) AgentReply(id string, in ReplyInput) (Item, error) {
 		}
 		it.Thread = append(it.Thread, e)
 		it.Turn = TurnUser
+		// ユーザーの番に戻ったので、後回しを解いて一覧に出す
+		it.SnoozeUntil = nil
 		// 返事が来たので、打ち返しは届いている
 		it.Delivery = nil
 		out = *it

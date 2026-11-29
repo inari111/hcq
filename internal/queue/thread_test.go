@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTurnOf(t *testing.T) {
@@ -242,5 +243,28 @@ func TestTornThreadLineKeepsItemReadable(t *testing.T) {
 	got, _, err := s.Get(it.ID)
 	if err != nil || len(got.Thread) != 2 || got.Thread[1].Text != "2 本" || got.Turn != TurnUser {
 		t.Fatalf("thread = %+v err = %v", got.Thread, err)
+	}
+}
+
+// 打ち返した項目を後回しにしても、司令塔が返事をしていない打ち返しを拾う --turn agent には出す。
+// AI が返事をしたら後回しを解き、ユーザーの一覧に戻す。戻さないと、返事に気づくのが最大 1 時間遅れる
+func TestSnoozeDoesNotHideTurnFromCommander(t *testing.T) {
+	s := newTestStore(t)
+	it, _ := s.Add(decisionInput())
+	if _, err := s.Reply(it.ID, "B の SQL は？", "tui"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Snooze(it.ID, s.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := s.List(Filter{Turn: TurnAgent}); err != nil || len(items) != 1 {
+		t.Fatalf("--turn agent = %d err = %v", len(items), err)
+	}
+
+	if _, err := s.AgentReply(it.ID, ReplyInput{Message: "2 本"}); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := s.List(Filter{}); err != nil || len(items) != 1 || items[0].SnoozeUntil != nil {
+		t.Fatalf("返事の後の一覧 = %+v err = %v", items, err)
 	}
 }

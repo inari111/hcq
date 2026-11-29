@@ -253,7 +253,9 @@ func (s *Store) List(f Filter) ([]Item, error) {
 			if it.Status != f.Status {
 				continue
 			}
-		case !f.All:
+		// Turn で絞るのは、司令塔が拾い漏れを確かめるとき。後回しはユーザーが隠しただけなので除かない。
+		// open でない項目は Turn が空なので、下の Turn の比べで除かれる
+		case !f.All && f.Turn == "":
 			if it.Status != StatusOpen || it.Snoozed(now) {
 				continue
 			}
