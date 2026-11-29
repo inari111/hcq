@@ -311,6 +311,54 @@ func TestCloseUndeliveredAndRedeliver(t *testing.T) {
 	}
 }
 
+// ユーザー待ちなのに判断を送れる項目（紐づいた未回答の項目）が無い依頼は、一覧と詳細に印を出す。
+// CLI を通らずに waiting になった、すでにある記録にも出す
+func TestWaitingWithoutUnansweredItem(t *testing.T) {
+	setWaiting := func(d *dash, titles ...string) {
+		rs, _ := d.src.Requests("acme")
+		for _, title := range titles {
+			if _, err := rs.Set(d.reqs[title], request.SetInput{State: request.StateWaiting}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		d.reload(t)
+	}
+	d := dashSetup(t, 120, 40)
+	setWaiting(d, "記事 API の移行", "ログイン不具合の調査")
+	d.selectRequest(t, "ログイン不具合の調査")
+	v := d.m.plain()
+	checkSize(t, v, 120, 40)
+	for _, want := range []string{"ログイン不具合の調査  未回答なし", "記事 API の移行  あなたの番", "状態: 未回答なし", "判断を送れる未回答の項目"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("画面に %q が無い:\n%s", want, v)
+		}
+	}
+
+	// 紐づいた項目に回答すると、もう判断を送れないので印が出る
+	if _, err := mustStore(t, d.reg).Answer(d.item.ID, queue.Answer{Action: "choose", Choice: "A", Via: "tui"}); err != nil {
+		t.Fatal(err)
+	}
+	d.reload(t)
+	if v := d.m.plain(); !strings.Contains(v, "記事 API の移行  未回答なし") {
+		t.Errorf("回答した後に印が出ない:\n%s", v)
+	}
+
+	// 狭い画面（タブ）では題が切れるが、一覧の行の印は切れずに残る
+	d = dashSetup(t, 80, 24)
+	setWaiting(d, "ログイン不具合の調査")
+	d.selectRequest(t, "ログイン不具合の調査")
+	v = d.m.plain()
+	row := ""
+	for _, l := range strings.Split(v, "\n") {
+		if strings.Contains(l, "acme  ログイン") {
+			row = l
+		}
+	}
+	if !strings.Contains(row, "未回答なし") {
+		t.Errorf("80x24 の一覧の行に印が無い: %q\n%s", row, v)
+	}
+}
+
 func TestNoQueueOrg(t *testing.T) {
 	d := dashSetup(t, 120, 40)
 	d.key(t, "]", "]") // all → acme → example

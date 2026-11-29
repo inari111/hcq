@@ -17,6 +17,8 @@ const StaleAfter = 2 * time.Hour
 const (
 	ViewYourTurn = "your-turn" // 紐づいたキューの項目に、ユーザーの番のものがある
 	ViewStale    = "stale"     // working なのに生きている子が無く、StaleAfter 以上更新が無い
+	// ViewNoUnanswered は、waiting なのに紐づいた未回答の項目が無いこと。ユーザーはキューから判断を送れない
+	ViewNoUnanswered = "no-unanswered"
 )
 
 // ViewInput は表示上の状態を決める材料
@@ -24,13 +26,16 @@ type ViewInput struct {
 	Children []hc.Terminal // その依頼の子（hc ls --all --label hcq.req=<id>）
 	HCOK     bool          // hc から読めたか。読めなければ「要確認」を付けない
 	UserTurn int           // 紐づいたキューの項目のうち、ユーザーの番のものの数（数えるのは呼ぶ側）
-	Now      time.Time
+	// Unanswered は紐づいたキューの項目のうち、未回答のものの数（数えるのは呼ぶ側）
+	Unanswered int
+	Now        time.Time
 }
 
-// View は表示上の状態を返す。ViewYourTurn / ViewStale か、記録された状態そのもの
+// View は表示上の状態を返す。ViewYourTurn / ViewNoUnanswered / ViewStale か、記録された状態そのもの
 //
 //   - done / dropped はそのまま
 //   - ユーザーの番の項目があれば ViewYourTurn
+//   - waiting で、未回答の項目が無ければ ViewNoUnanswered
 //   - working で、hc から読めて、生きている子が無く、StaleAfter 以上更新が無ければ ViewStale
 func View(r Request, in ViewInput) string {
 	if !r.Active() {
@@ -38,6 +43,9 @@ func View(r Request, in ViewInput) string {
 	}
 	if in.UserTurn > 0 {
 		return ViewYourTurn
+	}
+	if r.State == StateWaiting && in.Unanswered == 0 {
+		return ViewNoUnanswered
 	}
 	if r.State == StateWorking && in.HCOK && in.Now.Sub(r.UpdatedAt) >= StaleAfter {
 		live := false
@@ -61,6 +69,8 @@ func ViewLabel(v string) string {
 		return "あなたの番"
 	case ViewStale:
 		return "要確認"
+	case ViewNoUnanswered:
+		return "未回答なし"
 	case StateWorking:
 		return "作業中"
 	case StateWaiting:
