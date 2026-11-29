@@ -136,7 +136,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, queue.ErrNotFound), errors.Is(err, queue.ErrNoQueue):
 		code = http.StatusNotFound
-	case errors.Is(err, queue.ErrAlreadyAnswered):
+	case errors.Is(err, queue.ErrAlreadyAnswered), errors.Is(err, queue.ErrChanged):
 		code = http.StatusConflict
 	}
 	if c := progressErrCode(err); c != 0 {
@@ -233,12 +233,13 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		Action  string `json:"action"`
 		Choice  string `json:"choice"`
 		Comment string `json:"comment"`
+		Seen    *int   `json:"seen"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	it, err := s.svc.Answer(r.Context(), r.PathValue("org"), r.PathValue("id"), queue.Answer{Action: in.Action, Choice: in.Choice, Comment: in.Comment, Via: "web"})
+	it, err := s.svc.Answer(r.Context(), r.PathValue("org"), r.PathValue("id"), queue.Answer{Action: in.Action, Choice: in.Choice, Comment: in.Comment, Via: "web", Seen: in.Seen})
 	if err != nil {
 		writeErr(w, err)
 		return

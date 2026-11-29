@@ -29,7 +29,7 @@ async function api(path, opts = {}) {
     headers: { "X-Hcq-Token": token, "Content-Type": "application/json", ...(opts.headers || {}) },
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
+  if (!res.ok) throw Object.assign(new Error(data.error || res.statusText), { status: res.status });
   return data;
 }
 
@@ -72,7 +72,8 @@ async function loadList() {
     if (state.view !== "queue") return;
     if (!selItem()) state.sel = state.items[0] ? keyOf(state.items[0]) : null;
     renderList();
-    if (state.sel && (!state.detail || keyOf(state.detail) !== state.sel)) await loadDetail();
+    // 選んだままの項目も読み直す。AI が選択肢を差し替えたのに古い詳細が残ると、1〜9 が見ていない選択肢を送る
+    if (state.sel) await loadDetail();
     if (!state.sel) { state.detail = null; renderDetail(); }
   } catch (e) {
     if (org && org === state.org && /キューが無い/.test(e.message)) {
@@ -114,9 +115,15 @@ function renderOrgs() {
 async function loadDetail() {
   const it = selItem();
   if (!it) return;
+  const key = keyOf(it);
   try {
-    state.detail = await api(itemPath(it));
+    const next = await api(itemPath(it));
+    if (state.sel !== key) return; // 読んでいる間に選び直した
+    // 中身が同じなら描き直さない。描き直すと、書きかけのコメント欄（IME の変換中も）と再生中の動画が初めに戻る
+    if (state.detail && JSON.stringify(next) === JSON.stringify(state.detail)) return;
+    state.detail = next;
   } catch (e) {
+    if (state.sel !== key) return;
     state.detail = null;
     toast(e.message);
   }
@@ -266,8 +273,9 @@ async function answer(action, choice) {
   const dk = keyOf(it);
   const comment = (state.drafts[dk] || "").trim();
   try {
+    // seen は見ていた詳細のやり取りの件数。その後に AI が項目を直していたら、サーバーが 409 で断る
     const res = await api(`${itemPath(it)}/answer`, {
-      method: "POST", body: JSON.stringify({ action, choice, comment }),
+      method: "POST", body: JSON.stringify({ action, choice, comment, seen: it.thread?.length ?? 0 }),
     });
     delete state.drafts[dk];
     state.commentMode = null;
@@ -278,7 +286,7 @@ async function answer(action, choice) {
     if (!state.showAll && state.items.length) select(keyOf(state.items[Math.min(i, state.items.length - 1)]));
   } catch (e) {
     toast(e.message);
-    if (/回答済み/.test(e.message)) loadList().then(loadDetail);
+    if (e.status === 409) loadList(); // 回答済みか、AI が直した。loadList が詳細も読み直す
   }
 }
 

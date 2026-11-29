@@ -54,3 +54,31 @@ func TestReply(t *testing.T) {
 		t.Fatalf("回答済みへの reply code = %d", w.Code)
 	}
 }
+
+// AI が選択肢を差し替えた後に、差し替え前の詳細を見たまま押した回答は断る。
+// 通すと、ユーザーが見ていない中身の選択肢が依頼元に届く
+func TestAnswerRejectsWhenItemChangedSinceSeen(t *testing.T) {
+	s, it, ns := setup(t)
+	hdr := map[string]string{"X-Hcq-Token": s.Token(), "Origin": "http://127.0.0.1:8765"}
+	path := "/api/orgs/acme/items/" + it.ID + "/answer"
+	st, err := s.svc.Queues.Store("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.AgentReply(it.ID, queue.ReplyInput{Message: "直した", Options: []queue.Option{{Key: "A", Label: "移す"}, {Key: "B", Label: "保留"}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	w := do(s, "POST", path, `{"action":"choose","choice":"A","seen":0}`, hdr)
+	if w.Code != http.StatusConflict || ns.sent != 0 {
+		t.Fatalf("古い詳細からの回答 code = %d sent = %d body = %s", w.Code, ns.sent, w.Body)
+	}
+	if got, _, _ := st.Get(it.ID); got.Status != queue.StatusOpen {
+		t.Fatalf("断った回答が書かれた: %+v", got.Answer)
+	}
+
+	w = do(s, "POST", path, `{"action":"choose","choice":"A","seen":1}`, hdr)
+	if w.Code != http.StatusOK || ns.sent != 1 {
+		t.Fatalf("今の詳細からの回答 code = %d sent = %d body = %s", w.Code, ns.sent, w.Body)
+	}
+}

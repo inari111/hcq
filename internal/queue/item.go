@@ -40,6 +40,9 @@ type Answer struct {
 	Comment string    `json:"comment,omitempty"`
 	Via     string    `json:"via,omitempty"` // tui / web / cli
 	At      time.Time `json:"at"`
+	// Seen は、回答した人が見ていた詳細のやり取りの件数。AI は項目を直すとき必ずやり取りに 1 件足すので、
+	// 件数が今と違えば、見ていない中身に回答しようとしている。nil なら確かめない。記録には書かない
+	Seen *int `json:"-"`
 }
 
 type Delivery struct {
@@ -143,6 +146,9 @@ func validID(id string) bool {
 }
 
 func (it Item) validateAnswer(a Answer) error {
+	if a.Seen != nil && *a.Seen != len(it.Thread) {
+		return ErrChanged
+	}
 	if !slices.Contains(actionsByType[it.Type], a.Action) {
 		return fmt.Errorf("%s には %q で回答できない（受け付けるのは %v）", it.Type, a.Action, actionsByType[it.Type])
 	}

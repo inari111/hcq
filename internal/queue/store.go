@@ -16,6 +16,7 @@ import (
 var (
 	ErrNotFound        = errors.New("項目が無い")
 	ErrAlreadyAnswered = errors.New("回答済み")
+	ErrChanged         = errors.New("見ていた後に AI が項目を直した。読み直したので、中身を確かめてから回答する")
 )
 
 // Store は 1 つのキューのディレクトリを扱う
