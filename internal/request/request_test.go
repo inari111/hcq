@@ -160,8 +160,9 @@ func TestView(t *testing.T) {
 		{"子なしでも 2 時間たっていない", r, ViewInput{HCOK: true, Now: late.Add(-time.Second)}, StateWorking},
 		{"hc から読めない", r, ViewInput{Now: late}, StateWorking},
 		{"あなたの番が先", r, ViewInput{HCOK: true, UserTurn: 1, Now: late}, ViewYourTurn},
-		{"waiting は要確認にしない", Request{State: StateWaiting, UpdatedAt: t0}, ViewInput{HCOK: true, Now: late}, StateWaiting},
-		{"waiting でもあなたの番", Request{State: StateWaiting}, ViewInput{UserTurn: 2}, ViewYourTurn},
+		{"waiting は要確認にしない", Request{State: StateWaiting, UpdatedAt: t0}, ViewInput{HCOK: true, Unanswered: 1, Now: late}, StateWaiting},
+		{"waiting でもあなたの番", Request{State: StateWaiting}, ViewInput{UserTurn: 2, Unanswered: 2}, ViewYourTurn},
+		{"waiting で未回答の項目が無い", Request{State: StateWaiting}, ViewInput{HCOK: true, Now: late}, ViewNoUnanswered},
 		{"done はそのまま", Request{State: StateDone}, ViewInput{UserTurn: 1}, StateDone},
 	}
 	for _, c := range cases {
@@ -169,7 +170,8 @@ func TestView(t *testing.T) {
 			t.Errorf("%s: view = %s, want %s", c.name, got, c.want)
 		}
 	}
-	if ViewLabel(ViewStale) != "要確認" || ViewLabel(ViewYourTurn) != "あなたの番" || ViewLabel(StateWorking) != "作業中" {
+	if ViewLabel(ViewStale) != "要確認" || ViewLabel(ViewYourTurn) != "あなたの番" || ViewLabel(StateWorking) != "作業中" ||
+		ViewLabel(ViewNoUnanswered) != "未回答なし" {
 		t.Error("ViewLabel")
 	}
 }

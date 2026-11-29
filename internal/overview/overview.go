@@ -92,6 +92,18 @@ func UserTurn(items []queue.Item) int {
 	return n
 }
 
+// Unanswered は紐づいた項目のうち、未回答（open）のものを数える。ユーザーが判断を送れる（回答を受け付ける）のはこれだけ。
+// AI 対応中・後回しの項目も open なので数える
+func Unanswered(items []queue.Item) int {
+	n := 0
+	for _, it := range items {
+		if it.Status == queue.StatusOpen {
+			n++
+		}
+	}
+	return n
+}
+
 // RequestView は画面に出す依頼 1 件。記録に、子・紐づいた項目・表示上の状態を添える
 type RequestView struct {
 	request.Request
@@ -161,7 +173,7 @@ func (s *Source) LoadRequests(ctx context.Context, org string, all bool) (Board,
 				v.UserTurn = UserTurn(v.Items)
 			}
 			v.Timeline = Timeline(r, v.Items, v.Children)
-			v.View = request.View(r, request.ViewInput{Children: v.Children, HCOK: ch.OK(), UserTurn: v.UserTurn, Now: s.now()})
+			v.View = request.View(r, request.ViewInput{Children: v.Children, HCOK: ch.OK(), UserTurn: v.UserTurn, Unanswered: Unanswered(v.Items), Now: s.now()})
 			v.ViewLabel = request.ViewLabel(v.View)
 			b.Requests = append(b.Requests, v)
 		}

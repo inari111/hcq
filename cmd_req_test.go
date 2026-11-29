@@ -49,6 +49,15 @@ func TestReqAddSetDoneLs(t *testing.T) {
 		}
 	}
 
+	q, err := (&where{org: "acme"}).store()
+	if err != nil {
+		t.Fatal(err)
+	}
+	it, err := q.Add(queue.AddInput{Type: "review", Priority: "P2", Area: "blog", Title: "計画を見てほしい"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture(t, func() error { return cmdReq([]string{"link", id, it.ID, "--org", "acme"}) })
 	out = capture(t, func() error {
 		return cmdReq([]string{"set", id, "--org", "acme", "--state", "waiting", "--note", "判断を待っている"})
 	})
@@ -140,6 +149,46 @@ func TestReqLink(t *testing.T) {
 	}
 	if err := cmdReq([]string{"link", id, it.ID, "--org", "inari111"}); err == nil {
 		t.Error("キューの無い org で紐づけた")
+	}
+}
+
+// waiting にできるのは、ユーザーがキューから判断を送れる項目（紐づいた未回答の項目）があるときだけ
+func TestReqSetWaitingNeedsUnansweredItem(t *testing.T) {
+	setReqEnv(t, &hc.Fake{})
+	id := strings.TrimSpace(capture(t, func() error { return cmdReq([]string{"add", "--org", "acme", "--title", "記事 API の移行"}) }))
+	waiting := func() error { return cmdReq([]string{"set", id, "--org", "acme", "--state", "waiting"}) }
+	rs, reg, _, err := (&where{org: "acme"}).requests()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := reg.Store("acme")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	err = waiting()
+	if err == nil || !strings.Contains(err.Error(), "hcq add --org acme") || !strings.Contains(err.Error(), "hcq req link "+id) {
+		t.Fatalf("項目が無いのに waiting にできた / 案内が無い: err = %v", err)
+	}
+	if r, _ := rs.Get(id); r.State != request.StateWorking {
+		t.Fatalf("断ったのに状態が変わった: %s", r.State)
+	}
+
+	it, err := st.Add(queue.AddInput{Type: "review", Priority: "P2", Area: "blog", Title: "計画を見てほしい"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	capture(t, func() error { return cmdReq([]string{"link", id, it.ID, "--org", "acme"}) })
+	if out := capture(t, waiting); out != id+"  waiting  記事 API の移行\n" {
+		t.Fatalf("未回答の項目を紐づけても waiting にできない: %q", out)
+	}
+
+	// 回答済みの項目には判断を送れないので、それだけでは waiting にできない
+	if _, err := st.Answer(it.ID, queue.Answer{Action: "approve", Via: "cli"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := waiting(); err == nil {
+		t.Fatal("回答済みの項目だけで waiting にできた")
 	}
 }
 

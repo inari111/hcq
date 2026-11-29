@@ -24,6 +24,7 @@ const reqUsage = `hcq req - 進行中の依頼（司令塔に頼んだこと）�
   hcq req ls   --org <org> [--all] [--json]            既定は終わっていない依頼と、閉じたことを司令塔に知らせられていない依頼。hc から子の状態を読んで添える
   hcq req redeliver [<id>] --org <org>               閉じたことを司令塔に知らせられなかった依頼を送り直す（id が無ければ org のすべて）
 
+waiting にできるのは、紐づいた未回答の項目があるときだけ（先に hcq add で項目を出し、hcq req link で紐づける）
 記録の場所: <HCQ_ROOT>/<org>/requests/<id>.json。requests ディレクトリが無い org ではエラーにする（作らない）
 子の紐づけ: 子を起こすときに hc run --label hcq.req=<id> を付ける
 `
@@ -110,9 +111,20 @@ func cmdReqSet(sub string, args []string) error {
 	if sub == "done" {
 		in.State = request.StateDone
 	}
-	st, _, _, err := w.requests()
+	st, reg, org, err := w.requests()
 	if err != nil {
 		return err
+	}
+	if in.State == request.StateWaiting {
+		// 判断を送れる項目が無いまま waiting にすると、ユーザーは画面に「ユーザー待ち」を見ても何も返せない
+		r, err := st.Get(id)
+		if err != nil {
+			return err
+		}
+		if overview.Unanswered((&overview.Source{Queues: reg}).LinkedItems(org, r)) == 0 {
+			return fmt.Errorf("依頼 %s には、紐づいた未回答の項目が無い。このまま waiting にすると、ユーザーはキューから判断を送れない。"+
+				"先に hcq add --org %s で項目を出し、hcq req link %s <項目の id> --org %s で紐づけてから waiting にする", id, org, id, org)
+		}
 	}
 	r, err := st.Set(id, in)
 	if err != nil {

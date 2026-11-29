@@ -153,7 +153,7 @@ func viewStyle(v string) lipgloss.Style {
 	switch v {
 	case request.ViewYourTurn:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
-	case request.ViewStale:
+	case request.ViewStale, request.ViewNoUnanswered:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
 	case request.StateWorking:
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
@@ -292,6 +292,10 @@ func (m Model) requestDetail(w, h int) string {
 	add(viewStyle(r.View).Render("状態: "+r.ViewLabel) + stMuted.Render(fmt.Sprintf("（記録: %s · %s に更新、%s）", r.State, r.UpdatedAt.Local().Format("01/02 15:04"), ago(r.UpdatedAt, now))))
 	if r.Undelivered() {
 		add(stWarn.Render("閉じたことを司令塔に知らせられていない: " + deliveryError(r.Request) + "（d で送り直す）"))
+	}
+	if r.View == request.ViewNoUnanswered {
+		add(stWarn.Render("ユーザー待ち（waiting）だが、判断を送れる未回答の項目がキューに無い。回答した直後なら、司令塔が作業中に戻すのを待つ。" +
+			"それ以外なら、司令塔に、hcq add で項目を出して hcq req link でこの依頼に紐づけるよう頼む"))
 	}
 	add("")
 	add(stBold.Render("子"))
