@@ -322,10 +322,18 @@ func (s *Store) Answer(id string, a Answer) (Item, error) {
 	return out, err
 }
 
-// SetDelivery は配達の結果を書く
-func (s *Store) SetDelivery(id string, sendErr error) (Item, error) {
+// errSuperseded は、送っている間にほかの回答や打ち返しが配達を書き換えたことを表す
+var errSuperseded = errors.New("配達が新しくなった")
+
+// SetDelivery は配達の結果を書く。sentAt は送った配達の At。送っている間にほかの回答や打ち返しが
+// 配達を書き換えていたら、書かずに今の項目を返す。書くと、新しい配達の結果を古い送信の結果で上書きする
+func (s *Store) SetDelivery(id string, sentAt time.Time, sendErr error) (Item, error) {
 	var out Item
 	err := s.update(id, func(it *Item) error {
+		if it.Delivery == nil || !it.Delivery.At.Equal(sentAt) {
+			out = *it
+			return errSuperseded
+		}
 		d := Delivery{State: DeliveryDelivered, At: s.Now()}
 		if it.Delivery != nil {
 			d.Attempts = it.Delivery.Attempts
@@ -339,6 +347,9 @@ func (s *Store) SetDelivery(id string, sendErr error) (Item, error) {
 		out = *it
 		return nil
 	})
+	if errors.Is(err, errSuperseded) {
+		return out, nil
+	}
 	return out, err
 }
 

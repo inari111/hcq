@@ -210,5 +210,5 @@ func (s *Service) deliver(ctx context.Context, st *queue.Store, it queue.Item) (
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	sendErr := s.Sender.Send(ctx, it.From, Message(it, st.Ref))
-	return st.SetDelivery(it.ID, sendErr)
+	return st.SetDelivery(it.ID, it.Delivery.At, sendErr)
 }

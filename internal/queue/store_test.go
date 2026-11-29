@@ -245,11 +245,11 @@ func TestDeliveryStateAndClose(t *testing.T) {
 	if got.Delivery.State != DeliveryPending {
 		t.Fatalf("delivery = %+v", got.Delivery)
 	}
-	got, _ = s.SetDelivery(it.ID, errors.New("exit 9"))
+	got, _ = s.SetDelivery(it.ID, got.Delivery.At, errors.New("exit 9"))
 	if got.Delivery.State != DeliveryUndelivered || got.Delivery.Attempts != 1 {
 		t.Fatalf("delivery = %+v", got.Delivery)
 	}
-	got, _ = s.SetDelivery(it.ID, nil)
+	got, _ = s.SetDelivery(it.ID, got.Delivery.At, nil)
 	if got.Delivery.State != DeliveryDelivered || got.Delivery.Attempts != 2 || got.Delivery.Error != "" {
 		t.Fatalf("delivery = %+v", got.Delivery)
 	}

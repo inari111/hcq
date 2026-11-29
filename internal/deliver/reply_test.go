@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/inari111/hcq/internal/queue"
@@ -96,5 +97,53 @@ func TestRedeliverSkipsWhenNotUndelivered(t *testing.T) {
 	svc, _, it := setup(t)
 	if _, err := svc.Redeliver(context.Background(), "acme", it.ID); err == nil {
 		t.Fatal("未回答・打ち返しなしの項目が送り直しの対象になった")
+	}
+}
+
+// slowFirstSender は、1 通目を release が閉じるまで送り終えず、成功にする。2 通目からは err で失敗させる
+type slowFirstSender struct {
+	mu               sync.Mutex
+	n                int
+	started, release chan struct{}
+	err              error
+}
+
+func (s *slowFirstSender) Send(context.Context, string, string) error {
+	s.mu.Lock()
+	s.n++
+	n := s.n
+	s.mu.Unlock()
+	if n == 1 {
+		close(s.started)
+		<-s.release
+		return nil
+	}
+	return s.err
+}
+
+// 打ち返しを送っている間に回答し、回答だけが届かなかった。後から終わった打ち返しの結果で、
+// 回答の「未配達」を「届いた」に書き換えない。書き換えると、回答は送り直しの対象から外れて届かない
+func TestLateReplyResultKeepsAnswerUndelivered(t *testing.T) {
+	svc, _, it := setup(t)
+	ss := &slowFirstSender{started: make(chan struct{}), release: make(chan struct{}), err: errors.New("exit 3 not_found")}
+	svc.Sender = ss
+	replied := make(chan error, 1)
+	go func() {
+		_, err := svc.Reply(context.Background(), "acme", it.ID, "B の SQL は？", "tui")
+		replied <- err
+	}()
+	<-ss.started
+	if _, err := svc.Answer(context.Background(), "acme", it.ID, queue.Answer{Action: "choose", Choice: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	close(ss.release)
+	if err := <-replied; err != nil {
+		t.Fatal(err)
+	}
+
+	st, _ := svc.Queues.Store("acme")
+	got, _, _ := st.Get(it.ID)
+	if got.Delivery.State != queue.DeliveryUndelivered {
+		t.Fatalf("delivery = %+v", got.Delivery)
 	}
 }
