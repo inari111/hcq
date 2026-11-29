@@ -346,6 +346,7 @@ func cmdGet(args []string) error {
 	}
 	var paths []string
 	for _, name := range it.Evidence {
+		// it.Evidence にある名前を、読めた項目（id は確かめ済み）で引くので失敗しない
 		p, _ := st.EvidencePath(it, name)
 		paths = append(paths, p)
 	}
@@ -521,7 +522,9 @@ func cmdServe(args []string) error {
 		}
 		fmt.Printf("hcq: %s で開いています（キュー: %s）\n", s.URL(), where)
 		if !*noOpen {
-			exec.Command("open", s.URL()).Start()
+			if err := exec.Command("open", s.URL()).Start(); err != nil {
+				fmt.Fprintln(os.Stderr, "hcq: ブラウザを開けない（上の URL を開く）:", err)
+			}
 		}
 	})
 }

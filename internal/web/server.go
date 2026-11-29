@@ -62,6 +62,7 @@ func (s *Server) URL() string {
 }
 
 func (s *Server) routes() {
+	// static と static/index.html は go:embed で埋め込んであるので、Sub と ReadFile は失敗しない
 	sub, _ := fs.Sub(staticFS, "static")
 	files := http.FileServer(http.FS(sub))
 	s.mux.Handle("GET /app.js", files)

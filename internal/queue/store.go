@@ -197,6 +197,7 @@ func (s *Store) Get(id string) (Item, string, error) {
 	if err != nil {
 		return Item{}, "", err
 	}
+	// 同じ id を s.read が確かめたので失敗しない
 	dir, _ := s.itemDir(id)
 	body, err := os.ReadFile(filepath.Join(dir, "body.md"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
