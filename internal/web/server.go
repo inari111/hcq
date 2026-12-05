@@ -62,6 +62,7 @@ func (s *Server) URL() string {
 }
 
 func (s *Server) routes() {
+	// static と static/index.html は go:embed で埋め込んであるので、Sub と ReadFile は失敗しない
 	sub, _ := fs.Sub(staticFS, "static")
 	files := http.FileServer(http.FS(sub))
 	s.mux.Handle("GET /app.js", files)
@@ -136,7 +137,7 @@ func writeErr(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, queue.ErrNotFound), errors.Is(err, queue.ErrNoQueue):
 		code = http.StatusNotFound
-	case errors.Is(err, queue.ErrAlreadyAnswered):
+	case errors.Is(err, queue.ErrAlreadyAnswered), errors.Is(err, queue.ErrChanged):
 		code = http.StatusConflict
 	}
 	if c := progressErrCode(err); c != 0 {
@@ -147,7 +148,7 @@ func writeErr(w http.ResponseWriter, err error) {
 
 func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	items, err := s.svc.Queues.List(q.Get("org"), queue.Filter{All: q.Get("all") == "1"})
+	items, err := s.svc.Queues.List(s.svc.Queues.Canonical(q.Get("org")), queue.Filter{All: q.Get("all") == "1"})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -233,12 +234,13 @@ func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
 		Action  string `json:"action"`
 		Choice  string `json:"choice"`
 		Comment string `json:"comment"`
+		Seen    *int   `json:"seen"`
 	}
 	if err := decode(r, &in); err != nil {
 		writeErr(w, err)
 		return
 	}
-	it, err := s.svc.Answer(r.Context(), r.PathValue("org"), r.PathValue("id"), queue.Answer{Action: in.Action, Choice: in.Choice, Comment: in.Comment, Via: "web"})
+	it, err := s.svc.Answer(r.Context(), r.PathValue("org"), r.PathValue("id"), queue.Answer{Action: in.Action, Choice: in.Choice, Comment: in.Comment, Via: "web", Seen: in.Seen})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -323,9 +325,12 @@ func ListenAndServe(ctx context.Context, svc *deliver.Service, src *overview.Sou
 	}
 	s.WithSource(src)
 	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		<-ctx.Done()
-		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		// 送っている途中の配達があれば、結果を書き終えるまで待つ。先に戻るとプロセスが終わり、pending のまま残る
+		sctx, cancel := context.WithTimeout(context.Background(), queue.SendTimeout+5*time.Second)
 		defer cancel()
 		srv.Shutdown(sctx)
 	}()
@@ -335,5 +340,7 @@ func ListenAndServe(ctx context.Context, svc *deliver.Service, src *overview.Sou
 	if err := srv.Serve(ln); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
+	// Serve は Shutdown を呼んだ時点で戻るので、Shutdown が終わるのを待つ
+	<-stopped
 	return nil
 }

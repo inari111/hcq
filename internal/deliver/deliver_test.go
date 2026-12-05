@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/inari111/hcq/internal/queue"
 )
@@ -120,5 +121,44 @@ func TestAnswerNeedsExistingOrg(t *testing.T) {
 	svc, _, it := setup(t)
 	if _, err := svc.Answer(context.Background(), "inari111", it.ID, queue.Answer{Action: "choose", Choice: "A"}); !errors.Is(err, queue.ErrNoQueue) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+// 送っている途中でプロセスが終わり、pending のまま残った回答は送り直す。
+// 送っている最中のもの（pending になったばかり）は、二重に送らないよう送り直さない
+func TestRedeliverAbandonedPending(t *testing.T) {
+	svc, fs, it := setup(t)
+	st, _ := svc.Queues.Store("acme")
+	fresh, err := st.Add(queue.AddInput{Type: "fyi", Priority: "P2", Area: "v2", From: "acme-lead-v2", Title: "送っている最中"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Answer(fresh.ID, queue.Answer{Action: "ack"}); err != nil {
+		t.Fatal(err)
+	}
+	st.Now = func() time.Time { return time.Now().Add(-time.Hour) }
+	if _, err := st.Answer(it.ID, queue.Answer{Action: "choose", Choice: "A"}); err != nil {
+		t.Fatal(err)
+	}
+
+	left, err := svc.RedeliverAll(context.Background(), "acme")
+	if err != nil || left != 0 || len(fs.sent) != 1 || !strings.Contains(fs.sent[0], it.ID) {
+		t.Fatalf("left = %d err = %v sent = %q", left, err, fs.sent)
+	}
+}
+
+// 回答の記録（decisions.jsonl）に足せなくても、回答は書けているので依頼元に送る。送らないと回答が届かない
+func TestAnswerDeliversWhenDecisionLogFails(t *testing.T) {
+	svc, fs, it := setup(t)
+	st, _ := svc.Queues.Store("acme")
+	if err := os.WriteFile(filepath.Join(st.Dir, "decisions.jsonl"), nil, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	got, err := svc.Answer(context.Background(), "acme", it.ID, queue.Answer{Action: "choose", Choice: "A"})
+	if !errors.Is(err, queue.ErrNotRecorded) {
+		t.Fatalf("err = %v", err)
+	}
+	if got.Status != queue.StatusAnswered || got.Delivery.State != queue.DeliveryDelivered || len(fs.sent) != 1 {
+		t.Fatalf("got = %+v sent = %q", got, fs.sent)
 	}
 }

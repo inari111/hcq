@@ -86,7 +86,7 @@ func ViewLabel(v string) string {
 // Children は hc から読んだ子の terminal
 type Children struct {
 	ByRequest map[string][]hc.Terminal // 依頼の id ごとの子（終わった子も含む）。生きている子には Title と StatusMS が入る
-	Unlinked  []hc.Terminal            // org のラベルは付いているが、hcq.req のラベルが無い生きている子
+	Unlinked  []hc.Terminal            // org のラベルは付いているが、hcq.req のラベルが無いか、その値に当たる依頼が無い生きている子
 	Err       error                    // hc から読めなかったときの理由。nil なら読めた
 }
 
@@ -98,13 +98,16 @@ func (c Children) OK() bool { return c.Err == nil }
 //   - 依頼ごとに hc ls --all --label hcq.req=<id> --label org=<org> を 1 回（id は org の中でしか一意でない）。
 //     そのうち生きている子は hc get で title を読む（終わった子には読まない。失敗したら title は空）
 //   - hc ls --label org=<org> を 1 回。上で見つからなかった子だけ hc get でラベルを確かめ、
-//     hcq.req が無いものを Unlinked にする（済んだ依頼の子は Unlinked に出さない）
+//     hcq.req が無いものと、その値が reqs のどの依頼にも当たらないもの（id の打ち間違いなど）を Unlinked にする。
+//     済んだ依頼の子は Unlinked に出さないので、reqs には済んだものも含めて org の依頼を全部渡す
 //
 // hc が無い・失敗したときは Err に理由を入れて返す。依頼の一覧は呼ぶ側で出し続ける
 func LoadChildren(ctx context.Context, c hc.Client, org string, reqs []Request) Children {
 	out := Children{ByRequest: map[string][]hc.Terminal{}}
 	known := map[string]bool{}
+	ids := map[string]bool{}
 	for _, r := range reqs {
+		ids[r.ID] = true
 		if !r.Active() {
 			continue
 		}
@@ -141,7 +144,8 @@ func LoadChildren(ctx context.Context, c hc.Client, org string, reqs []Request) 
 			out.Unlinked = append(out.Unlinked, t)
 			continue
 		}
-		if g.Labels[LabelKey] == "" {
+		// ラベルの無い子は値が空で、空の id の依頼は無いので、ここで一緒に拾う
+		if !ids[g.Labels[LabelKey]] {
 			out.Unlinked = append(out.Unlinked, g)
 		}
 	}

@@ -355,7 +355,7 @@ func (s *Scanner) edit(org string, fn func([]string) ([]string, error)) error {
 	return writeFileAtomic(file, []byte(b.String()))
 }
 
-// writeFileAtomic は一時ファイルに書いてから rename で置き換える（queue の同名の関数と同じ作り）
+// writeFileAtomic は一時ファイルに書いてから rename で置き換え、失敗したら一時ファイルを消す（queue の同名の関数と同じ動き）
 func writeFileAtomic(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	if err != nil {

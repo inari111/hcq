@@ -271,3 +271,17 @@ func TestLoadChildrenTitleGetFails(t *testing.T) {
 		t.Fatalf("children = %+v", got)
 	}
 }
+
+// hcq.req の値がその org のどの依頼にも当たらない子（id の打ち間違いなど）も、紐づかない子に出す。
+// 出さないと、どの依頼の子にも紐づかない子にも出ず、司令塔が付け間違いに気づけない
+func TestLoadChildrenUnknownRequestLabel(t *testing.T) {
+	f := &hc.Fake{Terminals: []hc.Terminal{
+		{Address: "t1", Name: "acme-typo", State: "live", Labels: map[string]string{"org": "acme", LabelKey: "r9"}},
+		{Address: "t2", Name: "acme-old", State: "live", Labels: map[string]string{"org": "acme", LabelKey: "r0"}},
+	}}
+	reqs := []Request{{ID: "r1", State: StateWorking}, {ID: "r0", State: StateDone}}
+	c := LoadChildren(context.Background(), f, "acme", reqs)
+	if len(c.Unlinked) != 1 || c.Unlinked[0].Address != "t1" {
+		t.Fatalf("unlinked = %+v", c.Unlinked)
+	}
+}

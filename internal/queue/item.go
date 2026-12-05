@@ -23,6 +23,22 @@ const (
 	DeliveryNoTarget    = "no-target" // from が空で送り先が無い
 )
 
+// SendTimeout は hc send 1 回を待つ時間。過ぎたら送るのをやめて undelivered を書く
+const SendTimeout = 30 * time.Second
+
+// PendingLimit を過ぎても pending の配達は、送っていたプロセスが結果を書く前に終わったもの（ctrl+c や kill）。
+// 時間切れでも結果は書くので、SendTimeout より長く待てば、まだ送っている最中のものと取り違えない
+const PendingLimit = 2 * SendTimeout
+
+// AbandonedError は、送っている途中で終わった配達に付ける理由
+const AbandonedError = "送っている途中で hcq が終わった"
+
+// Abandoned は、送っている途中でプロセスが終わり pending のまま残った配達かを返す。
+// 読むときに undelivered に直さないと、送り直しの対象にも未配達の印にもならず、届かないまま残る
+func Abandoned(state string, at, now time.Time) bool {
+	return state == DeliveryPending && now.Sub(at) > PendingLimit
+}
+
 type Option struct {
 	Key         string `json:"key"`
 	Label       string `json:"label"`
@@ -40,6 +56,9 @@ type Answer struct {
 	Comment string    `json:"comment,omitempty"`
 	Via     string    `json:"via,omitempty"` // tui / web / cli
 	At      time.Time `json:"at"`
+	// Seen は、回答した人が見ていた詳細のやり取りの件数。AI は項目を直すとき必ずやり取りに 1 件足すので、
+	// 件数が今と違えば、見ていない中身に回答しようとしている。nil なら確かめない。記録には書かない
+	Seen *int `json:"-"`
 }
 
 type Delivery struct {
@@ -143,6 +162,9 @@ func validID(id string) bool {
 }
 
 func (it Item) validateAnswer(a Answer) error {
+	if a.Seen != nil && *a.Seen != len(it.Thread) {
+		return ErrChanged
+	}
 	if !slices.Contains(actionsByType[it.Type], a.Action) {
 		return fmt.Errorf("%s には %q で回答できない（受け付けるのは %v）", it.Type, a.Action, actionsByType[it.Type])
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/inari111/hcq/internal/queue"
@@ -96,5 +97,83 @@ func TestRedeliverSkipsWhenNotUndelivered(t *testing.T) {
 	svc, _, it := setup(t)
 	if _, err := svc.Redeliver(context.Background(), "acme", it.ID); err == nil {
 		t.Fatal("未回答・打ち返しなしの項目が送り直しの対象になった")
+	}
+}
+
+// slowFirstSender は、1 通目を release が閉じるまで送り終えず、成功にする。2 通目からは err で失敗させる
+type slowFirstSender struct {
+	mu               sync.Mutex
+	n                int
+	started, release chan struct{}
+	err              error
+}
+
+func (s *slowFirstSender) Send(context.Context, string, string) error {
+	s.mu.Lock()
+	s.n++
+	n := s.n
+	s.mu.Unlock()
+	if n == 1 {
+		close(s.started)
+		<-s.release
+		return nil
+	}
+	return s.err
+}
+
+// 打ち返しを送っている間に回答し、回答だけが届かなかった。後から終わった打ち返しの結果で、
+// 回答の「未配達」を「届いた」に書き換えない。書き換えると、回答は送り直しの対象から外れて届かない
+func TestLateReplyResultKeepsAnswerUndelivered(t *testing.T) {
+	svc, _, it := setup(t)
+	ss := &slowFirstSender{started: make(chan struct{}), release: make(chan struct{}), err: errors.New("exit 3 not_found")}
+	svc.Sender = ss
+	replied := make(chan error, 1)
+	go func() {
+		_, err := svc.Reply(context.Background(), "acme", it.ID, "B の SQL は？", "tui")
+		replied <- err
+	}()
+	<-ss.started
+	if _, err := svc.Answer(context.Background(), "acme", it.ID, queue.Answer{Action: "choose", Choice: "A"}); err != nil {
+		t.Fatal(err)
+	}
+	close(ss.release)
+	if err := <-replied; err != nil {
+		t.Fatal(err)
+	}
+
+	st, _ := svc.Queues.Store("acme")
+	got, _, _ := st.Get(it.ID)
+	if got.Delivery.State != queue.DeliveryUndelivered {
+		t.Fatalf("delivery = %+v", got.Delivery)
+	}
+}
+
+// 打ち返しを送り直している間に AI が返事をすると、配達の印は消える（返事が来たので届いている）。
+// 送り直しの結果は、その項目を届いたものとして数える
+func TestRedeliverWhenAgentRepliesMidSend(t *testing.T) {
+	svc, fs, it := setup(t)
+	fs.err = errors.New("exit 3 not_found")
+	if _, err := svc.Reply(context.Background(), "acme", it.ID, "B の SQL は？", "tui"); err != nil {
+		t.Fatal(err)
+	}
+	ss := &slowFirstSender{started: make(chan struct{}), release: make(chan struct{})}
+	svc.Sender = ss
+	type result struct {
+		left int
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		left, err := svc.RedeliverAll(context.Background(), "acme")
+		done <- result{left, err}
+	}()
+	<-ss.started
+	st, _ := svc.Queues.Store("acme")
+	if _, err := st.AgentReply(it.ID, queue.ReplyInput{Message: "2 本"}); err != nil {
+		t.Fatal(err)
+	}
+	close(ss.release)
+	if got := <-done; got.err != nil || got.left != 0 {
+		t.Fatalf("left = %d err = %v", got.left, got.err)
 	}
 }

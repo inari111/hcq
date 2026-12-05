@@ -126,13 +126,15 @@ func (s *Service) Answer(ctx context.Context, org, id string, a queue.Answer) (q
 		return queue.Item{}, err
 	}
 	it, err := st.Answer(id, a)
-	if err != nil {
+	// 回答の記録に足せなかっただけなら、回答は書けているので送る。送らないと、回答が依頼元に届かない
+	if err != nil && !errors.Is(err, queue.ErrNotRecorded) {
 		return queue.Item{}, err
 	}
 	if it.Delivery.State == queue.DeliveryNoTarget {
-		return it, nil
+		return it, err
 	}
-	return s.deliver(ctx, st, it)
+	got, derr := s.deliver(ctx, st, it)
+	return got, errors.Join(err, derr)
 }
 
 // Reply はユーザーのコメントを AI に返し（項目は open のまま）、送る。
@@ -195,7 +197,8 @@ func (s *Service) RedeliverAll(ctx context.Context, org string) (int, error) {
 		if err != nil {
 			return left, err
 		}
-		if got.Delivery.State != queue.DeliveryDelivered {
+		// Delivery が nil なのは、送っている間に AI が返事をしたとき。返事が来たので届いている
+		if d := got.Delivery; d != nil && d.State != queue.DeliveryDelivered {
 			left++
 		}
 	}
@@ -205,10 +208,10 @@ func (s *Service) RedeliverAll(ctx context.Context, org string) (int, error) {
 func (s *Service) deliver(ctx context.Context, st *queue.Store, it queue.Item) (queue.Item, error) {
 	timeout := s.Timeout
 	if timeout == 0 {
-		timeout = 30 * time.Second
+		timeout = queue.SendTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	sendErr := s.Sender.Send(ctx, it.From, Message(it, st.Ref))
-	return st.SetDelivery(it.ID, sendErr)
+	return st.SetDelivery(it.ID, it.Delivery.At, sendErr)
 }

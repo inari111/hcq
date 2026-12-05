@@ -253,7 +253,11 @@ func (m Model) requestRows(w int) (entries [][]string, sel int) {
 	if n := len(m.board.Unlinked); n > 0 {
 		var names []string
 		for _, c := range m.board.Unlinked {
-			names = append(names, c.Label())
+			name := c.Label()
+			if v := c.Labels[request.LabelKey]; v != "" {
+				name += "（hcq.req=" + v + " の依頼が無い）"
+			}
+			names = append(names, name)
 		}
 		entries = append(entries, []string{stWarn.Render(truncate(fmt.Sprintf(" 依頼に紐づかない子 %d: %s", n, strings.Join(names, ", ")), w))})
 	}

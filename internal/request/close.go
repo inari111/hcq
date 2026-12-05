@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/inari111/hcq/internal/queue"
 )
 
 // 閉じたことを司令塔に知らせた結果（queue の配達の状態と同じ語）
@@ -115,7 +117,7 @@ func (s *Store) notify(ctx context.Context, sender Sender, r Request) (Request, 
 	if to == "" {
 		sendErr = errors.New("送り先（org 名）が無い")
 	} else {
-		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		cctx, cancel := context.WithTimeout(ctx, queue.SendTimeout)
 		sendErr = sender.Send(cctx, to, CloseMessage(r))
 		cancel()
 	}

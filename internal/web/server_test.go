@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -178,5 +179,65 @@ func TestURLCarriesOrg(t *testing.T) {
 	}
 	if !strings.HasSuffix(s.URL(), "&org=acme") {
 		t.Fatalf("url = %s", s.URL())
+	}
+}
+
+// blockingSender は release が閉じるまで送り終えない
+type blockingSender struct{ started, release chan struct{} }
+
+func (b *blockingSender) Send(context.Context, string, string) error {
+	close(b.started)
+	<-b.release
+	return nil
+}
+
+// 止めるときは、送っている途中の回答の結果を書き終えてから戻る。
+// 先に戻るとプロセスが終わり、配達が pending のまま残る
+func TestServeWaitsForDeliveryOnShutdown(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "acme", "queue"), 0o700)
+	reg := &queue.Registry{Root: root}
+	st, _ := reg.Store("acme")
+	it, err := st.Add(queue.AddInput{Type: "fyi", Priority: "P2", Area: "blog", From: "lead", Title: "t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bs := &blockingSender{started: make(chan struct{}), release: make(chan struct{})}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	ready := make(chan *Server, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- ListenAndServe(ctx, &deliver.Service{Queues: reg, Sender: bs}, nil, 0, "", func(s *Server) { ready <- s })
+	}()
+	s := <-ready
+	base := "http://127.0.0.1:" + strconv.Itoa(s.port)
+	go func() {
+		req, _ := http.NewRequest("POST", base+"/api/orgs/acme/items/"+it.ID+"/answer", strings.NewReader(`{"action":"ack"}`))
+		req.Header.Set("X-Hcq-Token", s.Token())
+		req.Header.Set("Origin", base)
+		if res, err := http.DefaultClient.Do(req); err == nil {
+			res.Body.Close()
+		}
+	}()
+	<-bs.started
+
+	cancel()
+	select {
+	case <-done:
+		t.Fatal("送っている途中で戻った")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(bs.release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("送り終えても戻らない")
+	}
+	if got, _, _ := st.Get(it.ID); got.Delivery.State != queue.DeliveryDelivered {
+		t.Fatalf("delivery = %+v", got.Delivery)
 	}
 }

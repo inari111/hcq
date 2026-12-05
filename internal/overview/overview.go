@@ -148,14 +148,15 @@ func (s *Source) LoadRequests(ctx context.Context, org string, all bool) (Board,
 		if err != nil {
 			return b, err
 		}
-		if !all {
-			reqs = slices.DeleteFunc(reqs, func(r request.Request) bool { return !Listed(r) })
-		}
 		var ch request.Children
 		if s.HC == nil {
 			ch = request.Children{ByRequest: map[string][]hc.Terminal{}, Err: ErrNoHC}
 		} else {
+			// 紐づかない子は、済んだ依頼の id とも比べて決める。絞った後の依頼を渡すと、済んだ依頼の子が紐づかない子に出る
 			ch = request.LoadChildren(ctx, s.HC, o, reqs)
+		}
+		if !all {
+			reqs = slices.DeleteFunc(reqs, func(r request.Request) bool { return !Listed(r) })
 		}
 		if ch.Err != nil && b.HCError == "" {
 			b.HCError = ch.Err.Error()

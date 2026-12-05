@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestTurnOf(t *testing.T) {
@@ -216,4 +217,88 @@ func ids(items []Item) []string {
 		out = append(out, it.ID)
 	}
 	return out
+}
+
+// やり取りの追記の途中で落ち、最後の行が途中で切れていても、その項目と一覧は読める。
+// 次の発言は新しい行に書き、切れた行に続けて書いて一緒に壊さない
+func TestTornThreadLineKeepsItemReadable(t *testing.T) {
+	s := newTestStore(t)
+	it, _ := s.Add(decisionInput())
+	if _, err := s.Reply(it.ID, "B の SQL は？", "tui"); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(filepath.Join(s.Dir, it.ID, threadFile), os.O_WRONLY|os.O_APPEND, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(`{"role":"agent","te`)
+	f.Close()
+
+	if items, err := s.List(Filter{}); err != nil || len(items) != 1 {
+		t.Fatalf("items = %d err = %v", len(items), err)
+	}
+	if _, err := s.AgentReply(it.ID, ReplyInput{Message: "2 本"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := s.Get(it.ID)
+	if err != nil || len(got.Thread) != 2 || got.Thread[1].Text != "2 本" || got.Turn != TurnUser {
+		t.Fatalf("thread = %+v err = %v", got.Thread, err)
+	}
+}
+
+// 打ち返した項目を後回しにしても、司令塔が返事をしていない打ち返しを拾う --turn agent には出す。
+// AI が返事をしたら後回しを解き、ユーザーの一覧に戻す。戻さないと、返事に気づくのが最大 1 時間遅れる
+func TestSnoozeDoesNotHideTurnFromCommander(t *testing.T) {
+	s := newTestStore(t)
+	it, _ := s.Add(decisionInput())
+	if _, err := s.Reply(it.ID, "B の SQL は？", "tui"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Snooze(it.ID, s.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := s.List(Filter{Turn: TurnAgent}); err != nil || len(items) != 1 {
+		t.Fatalf("--turn agent = %d err = %v", len(items), err)
+	}
+
+	if _, err := s.AgentReply(it.ID, ReplyInput{Message: "2 本"}); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := s.List(Filter{}); err != nil || len(items) != 1 || items[0].SnoozeUntil != nil {
+		t.Fatalf("返事の後の一覧 = %+v err = %v", items, err)
+	}
+}
+
+// item.json を書けなかった操作は、回答の記録にもやり取りにも残さない。追記を先にすると、通らなかった回答が記録に、
+// 配達の印の無い打ち返しや、直っていない項目への「直した」がやり取りに残る
+func TestFailedItemWriteLeavesNoAppendedRecord(t *testing.T) {
+	s := newTestStore(t)
+	it, _ := s.Add(decisionInput())
+	dir := filepath.Join(s.Dir, it.ID)
+	// 項目のディレクトリを読み取り専用にし、item.json の書き換え（一時ファイルを作る）だけを失敗させる
+	for _, name := range []string{".lock", threadFile} {
+		if err := os.WriteFile(filepath.Join(dir, name), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+
+	if _, err := s.Answer(it.ID, Answer{Action: "choose", Choice: "A"}); err == nil {
+		t.Fatal("回答が通った")
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir, "decisions.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		t.Error("通らなかった回答が記録に残った")
+	}
+	if _, err := s.Reply(it.ID, "B の SQL は？", "tui"); err == nil {
+		t.Fatal("打ち返しが通った")
+	}
+	if _, err := s.AgentReply(it.ID, ReplyInput{Message: "推奨を A にした", Recommend: "A"}); err == nil {
+		t.Fatal("返事が通った")
+	}
+	if got, _, _ := s.Get(it.ID); len(got.Thread) != 0 {
+		t.Errorf("通らなかった発言がやり取りに残った: %+v", got.Thread)
+	}
 }

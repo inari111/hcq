@@ -257,3 +257,18 @@ func TestFooterShowsRangeOnNarrowScreen(t *testing.T) {
 		t.Fatalf("1 行目 = %q, want %q で始まる", head, want)
 	}
 }
+
+// 送っている途中に q を押しても終わらない。終わると、配達の結果を書けずに pending のまま残る
+func TestQuitWaitsWhileSending(t *testing.T) {
+	m, _, _, _ := setup(t, 120, 30)
+	m.busy = true
+	next, cmd := m.Update(runes("q"))
+	if cmd != nil {
+		if _, ok := cmd().(tea.QuitMsg); ok {
+			t.Fatal("送っている途中で終わった")
+		}
+	}
+	if next.(Model).status == "" {
+		t.Fatal("終わらない理由を出していない")
+	}
+}

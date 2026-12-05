@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -48,6 +49,25 @@ func (r *Registry) DirOrg() string {
 // Orgs は queue か requests がある org を名前の順に返す
 func (r *Registry) Orgs() ([]string, error) {
 	return r.orgsWith("queue", "requests")
+}
+
+// Canonical は org を、一覧に載る org のディレクトリ名の綴りに直す。完全に一致する名前が無ければ、
+// 大文字小文字を無視して当てる。綴りを直さないと、項目の org や依頼を閉じた知らせの送り先がディレクトリ名とずれ、
+// 完全一致で比べる処理（プランなど）が通らない。当たる名前が無いときと Dir を使うときは、そのまま返す
+func (r *Registry) Canonical(org string) string {
+	if r.Dir != "" || org == "" {
+		return org
+	}
+	orgs, err := r.Orgs()
+	if err != nil || slices.Contains(orgs, org) {
+		return org
+	}
+	for _, o := range orgs {
+		if strings.EqualFold(o, org) {
+			return o
+		}
+	}
+	return org
 }
 
 // QueueOrgs はキュー（queue）がある org を名前の順に返す

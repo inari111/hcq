@@ -110,7 +110,8 @@ func (w *where) resolve() (*queue.Registry, string, error) {
 		}
 		root = filepath.Join(home, ".claude", "commander")
 	}
-	return &queue.Registry{Root: root}, org, nil
+	reg := &queue.Registry{Root: root}
+	return reg, reg.Canonical(org), nil
 }
 
 // store は 1 つの org のキューを返す。org が無ければ、キューがある org の一覧を添えてエラーにする
@@ -275,6 +276,9 @@ func cmdLs(args []string) error {
 	if _, err := parse(fs, args); err != nil {
 		return err
 	}
+	if f.Status != "" && f.Status != queue.StatusOpen && f.Status != queue.StatusAnswered && f.Status != queue.StatusClosed {
+		return fmt.Errorf("--status は open / answered / closed のどれか（%q は使えない）", f.Status)
+	}
 	if f.Turn != "" && f.Turn != queue.TurnUser && f.Turn != queue.TurnAgent {
 		return fmt.Errorf("--turn は user か agent（%q は使えない）", f.Turn)
 	}
@@ -342,6 +346,7 @@ func cmdGet(args []string) error {
 	}
 	var paths []string
 	for _, name := range it.Evidence {
+		// it.Evidence にある名前を、読めた項目（id は確かめ済み）で引くので失敗しない
 		p, _ := st.EvidencePath(it, name)
 		paths = append(paths, p)
 	}
@@ -448,6 +453,11 @@ func cmdRedeliver(args []string) error {
 		if err != nil {
 			return err
 		}
+		// Delivery が nil なのは、送っている間に AI が返事をしたとき。返事が来たので届いている
+		if it.Delivery == nil {
+			fmt.Println(queue.DeliveryDelivered)
+			return nil
+		}
 		fmt.Println(it.Delivery.State, it.Delivery.Error)
 		return nil
 	}
@@ -517,7 +527,9 @@ func cmdServe(args []string) error {
 		}
 		fmt.Printf("hcq: %s で開いています（キュー: %s）\n", s.URL(), where)
 		if !*noOpen {
-			exec.Command("open", s.URL()).Start()
+			if err := exec.Command("open", s.URL()).Start(); err != nil {
+				fmt.Fprintln(os.Stderr, "hcq: ブラウザを開けない（上の URL を開く）:", err)
+			}
 		}
 	})
 }

@@ -16,6 +16,8 @@ import (
 var (
 	ErrNotFound        = errors.New("項目が無い")
 	ErrAlreadyAnswered = errors.New("回答済み")
+	ErrNotRecorded     = errors.New("回答は書いたが、回答の記録（decisions.jsonl）に足せない")
+	ErrChanged         = errors.New("見ていた後に AI が項目を直した。読み直したので、中身を確かめてから回答する")
 )
 
 // Store は 1 つのキューのディレクトリを扱う
@@ -195,6 +197,7 @@ func (s *Store) Get(id string) (Item, string, error) {
 	if err != nil {
 		return Item{}, "", err
 	}
+	// 同じ id を s.read が確かめたので失敗しない
 	dir, _ := s.itemDir(id)
 	body, err := os.ReadFile(filepath.Join(dir, "body.md"))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -252,7 +255,9 @@ func (s *Store) List(f Filter) ([]Item, error) {
 			if it.Status != f.Status {
 				continue
 			}
-		case !f.All:
+		// Turn で絞るのは、司令塔が拾い漏れを確かめるとき。後回しはユーザーが隠しただけなので除かない。
+		// open でない項目は Turn が空なので、下の Turn の比べで除かれる
+		case !f.All && f.Turn == "":
 			if it.Status != StatusOpen || it.Snoozed(now) {
 				continue
 			}
@@ -292,7 +297,9 @@ func turnRank(it Item) int {
 	return 0
 }
 
-// Answer は未回答の項目にだけ回答を書き、回答の記録に 1 行足す
+// Answer は未回答の項目にだけ回答を書き、回答の記録に 1 行足す。記録は item.json を書いた後に足す。
+// 先に足すと、item.json を書けなかったときに、通らなかった回答が記録に残る。
+// 記録に足せなかったときは、回答は書けているので項目を返し、ErrNotRecorded を包んだエラーも返す
 func (s *Store) Answer(id string, a Answer) (Item, error) {
 	var out Item
 	err := s.update(id, func(it *Item) error {
@@ -312,19 +319,30 @@ func (s *Store) Answer(id string, a Answer) (Item, error) {
 			state = DeliveryNoTarget
 		}
 		it.Delivery = &Delivery{State: state, At: a.At}
-		if err := s.appendDecision(*it); err != nil {
-			return err
-		}
 		out = *it
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return Item{}, err
+	}
+	if err := s.appendDecision(out); err != nil {
+		return out, fmt.Errorf("%w: %w", ErrNotRecorded, err)
+	}
+	return out, nil
 }
 
-// SetDelivery は配達の結果を書く
-func (s *Store) SetDelivery(id string, sendErr error) (Item, error) {
+// errSuperseded は、送っている間にほかの回答や打ち返しが配達を書き換えたことを表す
+var errSuperseded = errors.New("配達が新しくなった")
+
+// SetDelivery は配達の結果を書く。sentAt は送った配達の At。送っている間にほかの回答や打ち返しが
+// 配達を書き換えていたら、書かずに今の項目を返す。書くと、新しい配達の結果を古い送信の結果で上書きする
+func (s *Store) SetDelivery(id string, sentAt time.Time, sendErr error) (Item, error) {
 	var out Item
 	err := s.update(id, func(it *Item) error {
+		if it.Delivery == nil || !it.Delivery.At.Equal(sentAt) {
+			out = *it
+			return errSuperseded
+		}
 		d := Delivery{State: DeliveryDelivered, At: s.Now()}
 		if it.Delivery != nil {
 			d.Attempts = it.Delivery.Attempts
@@ -338,6 +356,9 @@ func (s *Store) SetDelivery(id string, sendErr error) (Item, error) {
 		out = *it
 		return nil
 	})
+	if errors.Is(err, errSuperseded) {
+		return out, nil
+	}
 	return out, err
 }
 
@@ -383,6 +404,13 @@ func (s *Store) Close(id string) (Item, error) {
 
 // update は項目ごとのロックを取ってから読み、fn で変えて書き戻す
 func (s *Store) update(id string, fn func(*Item) error) error {
+	return s.updateThen(id, fn, nil)
+}
+
+// updateThen は update と同じく書き戻し、その後にロックを持ったまま then を呼ぶ（nil なら呼ばない）。
+// やり取りの追記は then で、item.json の後にする。先に追記すると、item.json を書けなかったときに、
+// 配達の印の無い打ち返しや、直っていない項目への「直した」がやり取りにだけ残る
+func (s *Store) updateThen(id string, fn func(*Item) error, then func() error) error {
 	dir, err := s.itemDir(id)
 	if err != nil {
 		return err
@@ -405,7 +433,13 @@ func (s *Store) update(id string, fn func(*Item) error) error {
 	if err := fn(&it); err != nil {
 		return err
 	}
-	return s.write(it)
+	if err := s.write(it); err != nil {
+		return err
+	}
+	if then == nil {
+		return nil
+	}
+	return then()
 }
 
 func (s *Store) read(id string) (Item, error) {
@@ -426,6 +460,9 @@ func (s *Store) read(id string) (Item, error) {
 	}
 	if s.Org != "" {
 		it.Org = s.Org
+	}
+	if d := it.Delivery; d != nil && Abandoned(d.State, d.At, s.Now()) {
+		d.State, d.Error = DeliveryUndelivered, AbandonedError
 	}
 	th, err := s.readThread(id)
 	if err != nil {
@@ -520,5 +557,9 @@ func writeFileAtomic(path string, data []byte) error {
 		os.Remove(name)
 		return err
 	}
-	return os.Rename(name, path)
+	if err := os.Rename(name, path); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return nil
 }
