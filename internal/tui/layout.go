@@ -104,8 +104,29 @@ func paneName(p pane) string {
 	return "キュー"
 }
 
-// header は 1 行目。org の切り替えと件数、キーの案内
+// header は見出しの行。待ち受けが動いていない org があれば、その下に出す
 func (m Model) header() string {
+	h := m.headerLine()
+	if len(m.waitStopped) == 0 {
+		return h
+	}
+	return h + "\n" + stWarn.Width(m.width).Render(waitStoppedText(m.waitStopped, m.width))
+}
+
+// waitStoppedText は、待ち受け（hcq wait）が動いていない org を知らせる文。
+// 待ち受けは、司令塔が知らせを受け取ってからそのターンを終えるまでのあいだも動いていないので、どちらの場合に届くかを添える。
+// 幅に収まらなければ、org の名前のあとで行を分ける。端末を左右に分けた狭い画面でも、org の名前と文を途中で切らずに読めるようにする
+func waitStoppedText(orgs []string, width int) string {
+	head := "待ち受けが動いていない: " + strings.Join(orgs, ", ")
+	const note = "回答は、司令塔の今のターンが終わると届く。司令塔が止まっているなら届かない"
+	if one := head + "（" + note + "）"; lipgloss.Width(one) <= width {
+		return one
+	}
+	return head + "\n" + note
+}
+
+// headerLine は 1 行目。org の切り替えと件数、キーの案内
+func (m Model) headerLine() string {
 	mine, theirs := m.queueCounts()
 	counts := fmt.Sprintf("あなたの番 %d · AI 対応中 %d", mine, theirs)
 	if m.src != nil {

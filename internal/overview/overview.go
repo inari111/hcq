@@ -42,7 +42,12 @@ func (s *Source) Requests(org string) (*request.Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return request.Open(dir, org)
+	st, err := request.Open(dir, org)
+	if err != nil {
+		return nil, err
+	}
+	st.Rex = s.Queues.Rex(org)
+	return st, nil
 }
 
 // RequestOrgs は requests ディレクトリがある org を名前の順に返す（--dir のときは空）
@@ -111,8 +116,9 @@ type RequestView struct {
 	ViewLabel string        `json:"view_label"` // 画面に出す語（あなたの番 / 要確認 / 作業中 など）
 	Children  []hc.Terminal `json:"children"`   // 子（終わった子も含む。hc から読めないときは空）
 	Items     []queue.Item  `json:"linked_items"`
-	UserTurn  int           `json:"user_turn"` // 紐づいた項目のうち、ユーザーの番のものの数
-	Timeline  []Event       `json:"timeline"`  // 出来事を新しい順に（Timeline）
+	UserTurn  int           `json:"user_turn"`        // 紐づいた項目のうち、ユーザーの番のものの数
+	Timeline  []Event       `json:"timeline"`         // 出来事を新しい順に（Timeline）
+	Notice    string        `json:"notice,omitempty"` // 閉じた知らせについて画面に出す区分（request.Request.Notice）
 }
 
 // Board は依頼の一覧と、どの依頼にも紐づかない子
@@ -123,11 +129,12 @@ type Board struct {
 }
 
 // Listed は既定の一覧（all が false）に出すかを返す。終わっていない依頼と、
-// 閉じたが司令塔に知らせられていない（未配達の）依頼を出す。未配達は送り直せるように残す
-func Listed(r request.Request) bool { return r.Active() || r.Undelivered() }
+// 閉じたが司令塔に知らせられていない依頼（届かなかった・知らせ直しても読まれていない・知らせる前のまま 5 分たった）を出す。
+// 届かなかったものは送り直せるように、読まれていないものは気づけるように残す
+func Listed(r request.Request, now time.Time) bool { return r.Active() || r.Stuck(now) }
 
 // LoadRequests は org の依頼を読み、子と紐づいた項目を添える。org が空なら requests がある全 org をまとめる。
-// all が false なら Listed のものだけ（done / dropped は、未配達のものを除いて出さない）。hc から読めなくても、依頼の一覧は返す（HCError に理由）
+// all が false なら Listed のものだけ（done / dropped は、司令塔に知らせ終えていないものを除いて出さない）。hc から読めなくても、依頼の一覧は返す（HCError に理由）
 //
 // hc を呼ぶので、TUI では 10 秒ごとなど、キューの読み直しとは別に呼ぶ
 func (s *Source) LoadRequests(ctx context.Context, org string, all bool) (Board, error) {
@@ -156,14 +163,14 @@ func (s *Source) LoadRequests(ctx context.Context, org string, all bool) (Board,
 			ch = request.LoadChildren(ctx, s.HC, o, reqs)
 		}
 		if !all {
-			reqs = slices.DeleteFunc(reqs, func(r request.Request) bool { return !Listed(r) })
+			reqs = slices.DeleteFunc(reqs, func(r request.Request) bool { return !Listed(r, s.now()) })
 		}
 		if ch.Err != nil && b.HCError == "" {
 			b.HCError = ch.Err.Error()
 		}
 		b.Unlinked = append(b.Unlinked, ch.Unlinked...)
 		for _, r := range reqs {
-			v := RequestView{Request: r, Children: ch.ByRequest[r.ID], Items: s.LinkedItems(o, r)}
+			v := RequestView{Request: r, Children: ch.ByRequest[r.ID], Items: s.LinkedItems(o, r), Notice: r.Notice(st.Rex)}
 			if v.Children == nil {
 				v.Children = []hc.Terminal{}
 			}
@@ -212,6 +219,7 @@ func (s *Source) LoadPlans(org string, all bool) ([]plan.Plan, error) {
 
 // CloseRequest はユーザーが依頼を閉じる。done にして、司令塔（org 名の terminal）に hc send で知らせる。
 // 送れなかったときは依頼に undelivered の印を残し、エラーは返さない（RedeliverRequest で送り直す）。
+// Rex で動く org では送らず、司令塔の側の待ち受け（hcq wait）が知らせる。
 // via は tui / web など、閉じた画面
 func (s *Source) CloseRequest(ctx context.Context, org, id, via string) (request.Request, error) {
 	st, err := s.Requests(org)
@@ -221,7 +229,8 @@ func (s *Source) CloseRequest(ctx context.Context, org, id, via string) (request
 	return st.Close(ctx, s.Sender, id, via)
 }
 
-// RedeliverRequest は、閉じたことを知らせられなかった依頼を送り直す
+// RedeliverRequest は、閉じたことを知らせられなかった依頼を送り直す。
+// Rex で動く org では、待ち受けがもう一度知らせるように pending に戻す
 func (s *Source) RedeliverRequest(ctx context.Context, org, id string) (request.Request, error) {
 	st, err := s.Requests(org)
 	if err != nil {

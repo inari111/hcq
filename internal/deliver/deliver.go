@@ -1,4 +1,5 @@
-// Package deliver は回答を hc send でリードや参謀長に届ける
+// Package deliver は回答を hc send でリードや参謀長に届ける。
+// Rex で動く org（queue.Registry.Rex）では送らない。届けを pending のまま残し、司令塔の側の待ち受け（hcq wait）が拾う
 package deliver
 
 import (
@@ -119,7 +120,8 @@ type Service struct {
 	Timeout time.Duration
 }
 
-// Answer は回答を書いてから送る。送れなかったときは undelivered として残し、エラーは返さない
+// Answer は回答を書いてから送る。送れなかったときは undelivered として残し、エラーは返さない。
+// Rex で動く org では送らずに戻る（届けは pending のまま）
 func (s *Service) Answer(ctx context.Context, org, id string, a queue.Answer) (queue.Item, error) {
 	st, err := s.Queues.Store(org)
 	if err != nil {
@@ -130,7 +132,7 @@ func (s *Service) Answer(ctx context.Context, org, id string, a queue.Answer) (q
 	if err != nil && !errors.Is(err, queue.ErrNotRecorded) {
 		return queue.Item{}, err
 	}
-	if it.Delivery.State == queue.DeliveryNoTarget {
+	if it.Delivery.State == queue.DeliveryNoTarget || st.Rex {
 		return it, err
 	}
 	got, derr := s.deliver(ctx, st, it)
@@ -138,7 +140,8 @@ func (s *Service) Answer(ctx context.Context, org, id string, a queue.Answer) (q
 }
 
 // Reply はユーザーのコメントを AI に返し（項目は open のまま）、送る。
-// 送れなかったときは undelivered として残し、エラーは返さない
+// 送れなかったときは undelivered として残し、エラーは返さない。
+// Rex で動く org では送らずに戻る（届けは pending のまま）
 func (s *Service) Reply(ctx context.Context, org, id, comment, via string) (queue.Item, error) {
 	st, err := s.Queues.Store(org)
 	if err != nil {
@@ -148,7 +151,7 @@ func (s *Service) Reply(ctx context.Context, org, id, comment, via string) (queu
 	if err != nil {
 		return queue.Item{}, err
 	}
-	if it.Delivery.State == queue.DeliveryNoTarget {
+	if it.Delivery.State == queue.DeliveryNoTarget || st.Rex {
 		return it, nil
 	}
 	return s.deliver(ctx, st, it)
@@ -162,7 +165,8 @@ func redeliverable(it queue.Item) bool {
 	return it.Answer != nil || it.Turn == queue.TurnAgent
 }
 
-// Redeliver は届いていない回答・打ち返しを送り直す
+// Redeliver は届いていない回答・打ち返しを送り直す。
+// Rex で動く org では送らずに、届けを pending に戻す（あとは待ち受けが拾う）
 func (s *Service) Redeliver(ctx context.Context, org, id string) (queue.Item, error) {
 	st, err := s.Queues.Store(org)
 	if err != nil {
@@ -175,10 +179,14 @@ func (s *Service) Redeliver(ctx context.Context, org, id string) (queue.Item, er
 	if !redeliverable(it) {
 		return it, fmt.Errorf("%s は送り直しの対象ではない", id)
 	}
+	if st.Rex {
+		return st.Requeue(id)
+	}
 	return s.deliver(ctx, st, it)
 }
 
-// RedeliverAll は org の届いていない回答（answered）と打ち返し（AI の番の open）をすべて送り直し、まだ届かない件数を返す
+// RedeliverAll は org の届いていない回答（answered）と打ち返し（AI の番の open）をすべて送り直し、まだ届かない件数を返す。
+// Rex で動く org では、pending に戻した件数を返す（待ち受けが知らせるまでは届いていない）
 func (s *Service) RedeliverAll(ctx context.Context, org string) (int, error) {
 	st, err := s.Queues.Store(org)
 	if err != nil {
@@ -191,6 +199,13 @@ func (s *Service) RedeliverAll(ctx context.Context, org string) (int, error) {
 	left := 0
 	for _, it := range items {
 		if it.Status == queue.StatusClosed || !redeliverable(it) {
+			continue
+		}
+		if st.Rex {
+			if _, err := st.Requeue(it.ID); err != nil {
+				return left, err
+			}
+			left++
 			continue
 		}
 		got, err := s.deliver(ctx, st, it)

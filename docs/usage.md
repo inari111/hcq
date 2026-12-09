@@ -74,6 +74,8 @@ org の名前は、大文字小文字を無視して `<HCQ_ROOT>` の下のデ�
 | `no-target` | `--from` が空で、送り先が無い |
 | `pending` | 送っている途中。1 分（送る時間切れの 2 倍）たっても `pending` のままなら、送っていたプロセスが途中で終わったとみなし、`undelivered` として扱う（送り直せる） |
 
+Rex で動く org（`<HCQ_ROOT>/<org>/rex` がある org）では、`hc send` を使わずに、司令塔の側の `hcq wait` が知らせます。配達の状態の意味も変わります。[9. Rex で動く org](#9-rex-で動く-org待って届ける形) を参照してください。
+
 ## 2. ユーザーの使い方
 
 ### 起動する
@@ -628,6 +630,8 @@ hcq close <id> --org acme           # 回答を処理し終えた
 
 `hc send` が失敗したとき（終了コード 3 の not_found、9 の blocked など）は、項目を `undelivered` として残します。送り直し方は [2. 届かなかった回答を送り直す](#届かなかった回答を送り直す) を参照してください。
 
+Rex で動く org では、2 の `hc send` を実行しません。同じ配達文を、司令塔の側の `hcq wait` が司令塔に渡します（[9. Rex で動く org](#9-rex-で動く-org待って届ける形)）。
+
 ## 5. 新しいバイナリへの入れ替え
 
 hcq を更新したら、次の順に入れ替えます。
@@ -811,6 +815,7 @@ hcq req done <id> --org acme [--note "…"]          # set --state done と同�
 hcq req link <id> <キューの項目の id> --org acme     # キューの項目を依頼に紐づける
 hcq req ls   --org acme [--all] [--json]           # 既定は終わっていない依頼と、閉じたことを知らせられていない依頼
 hcq req redeliver [<id>] --org acme                # 閉じたことを司令塔に知らせられなかった依頼を送り直す（id が無ければすべて）
+hcq req ack  <id> --org acme                       # ユーザーが閉じた知らせを読んで片付けたことを書く（Rex で動く org の司令塔が使う）
 ```
 
 | 状態 | 意味 |
@@ -859,3 +864,107 @@ hc が無い・失敗したときは、子の欄を「（hc から読めない�
 ```
 hcq 依頼 <id>（<題>）をユーザーが閉じた。handoff.md の該当する進行中を片付ける
 ```
+
+## 9. Rex で動く org（待って届ける形）
+
+司令塔を Rex のタブで動かす org では、hcq は `hc send` を使いません。司令塔の Claude Code が hook で `hcq wait` を起動し、`hcq wait` が、知らせるものが出るまで裏で待ちます。
+
+```
+あなたが回答する ─→ 項目の配達の状態が pending になる
+                         │
+hcq wait（司令塔の hook が起動して、裏で待っている）
+                         │ 1 件につき 1 行を stderr に出して、終了コード 2 で終わる
+                         ▼
+司令塔が新しいターンを始める ─→ hcq get <id> で読む ─→ delivered になる
+                         │
+ターンが終わる ─→ Stop の hook が、また hcq wait を起動する
+```
+
+### どの org が Rex で動くか
+
+`<HCQ_ROOT>/<org>/rex`（空のファイル）がある org を、Rex で動く org として扱います。
+
+```sh
+touch ~/.claude/commander/<org>/rex   # Rex で動く org にする
+```
+
+- 印のある org: 回答・コメント・依頼を閉じた知らせを、`hc send` で送らずに `pending` のまま残します。`hcq wait` が知らせます
+- 印の無い org: 今までどおり `hc send` で送ります。`hcq wait` を起動しても、何もせずに終わります
+- `--dir` / `HCQ_DIR` で開いたキューには、印を置けません（`hc send` で送ります）
+
+印を置く前に、hcq のバイナリを入れ替え、開いている `hcq tui` / `hcq serve` を起動し直します。古いプロセスは印を読まないので、印のある org にも `hc send` で送ります。
+
+### 司令塔に渡す設定
+
+司令塔の Claude Code に、`--settings` で次の hook と環境変数を渡します。`hcq` は絶対パスで書きます。
+
+```json
+{
+  "env": { "HCQ_ORG": "acme", "HCQ_FROM": "acme" },
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "/Users/you/.local/bin/hcq wait", "asyncRewake": true, "timeout": 604800}]}],
+    "Stop":         [{"hooks": [{"type": "command", "command": "/Users/you/.local/bin/hcq wait", "asyncRewake": true, "timeout": 604800}]}]
+  }
+}
+```
+
+- `HCQ_ORG` は、`hcq wait` が待つ org です
+- `HCQ_FROM` は、だれ宛てのものを知らせるかです。項目の `from`（依頼は org 名）がこの値と同じものだけを知らせます。`hcq get` が読んだことにするのも、`HCQ_FROM` が項目の `from` と同じときだけです
+- `timeout` を指定しないと、hook は 600 秒で止められます。止められると、次のターンが終わるまで、待ち受けが動いていない状態になります
+
+### hcq wait
+
+```sh
+hcq wait [--org <org>] [--from <名前>]
+```
+
+| 場面 | 動き |
+|---|---|
+| 知らせるものがある | 1 件につき 1 行を stderr に出して、終了コード 2 で終わる。行の形は `hc send` の配達文と同じ |
+| 知らせるものが無い | 出るまで待つ |
+| 同じ org の `hcq wait` が先に動いている | 何も出さずに、終了コード 0 で終わる。待ち受けは org に 1 つだけ動く（`<HCQ_ROOT>/<org>/wait.lock` のロックで見分ける） |
+| org に印が無い | 何も出さずに、終了コード 0 で終わる |
+| 起動した Claude Code がいなくなった | 何も出さずに、終了コード 0 で終わる |
+
+知らせるものは 3 種類です。
+
+| 知らせるもの | 行の形 | 司令塔が読んだことになる操作 |
+|---|---|---|
+| 項目への回答 | `hcq <id> に回答: …` | `hcq get <id>` |
+| 項目へのコメント | `hcq <id> にコメント（回答ではない。項目は開いたまま）: …` | `hcq get <id>` |
+| 依頼を閉じた知らせ | `hcq 依頼 <id>（<題>）をユーザーが閉じた。…片付けたら hcq req ack <id> --org <org> を実行する…` | `hcq req ack <id>` |
+
+`Stop` の hook から届いた行の頭には、Claude Code が `Stop hook blocking error from command …` を付けます。失敗の知らせではありません。
+
+### 配達の状態
+
+| 配達の状態 | 意味 | 画面の印 |
+|---|---|---|
+| `pending` | `hcq wait` が知らせる前。司令塔が長いターンの途中なら、何十分も続く（`undelivered` には直さない） | 知らせる前 |
+| `announced` | `hcq wait` が知らせたが、司令塔がまだ読んでいない | 司令塔が未読 |
+| `delivered` | 司令塔が `hcq get`（依頼は `hcq req ack`）で読んだ | |
+| `undelivered` | 3 回知らせても読まれなかった。送り直せる | 未配達 |
+
+- 読まれないものは、5 分おきに、3 回まで知らせます。3 回知らせても読まれなければ `undelivered` にします
+- `hcq get` と `hcq req ack` は、`pending`・`announced`・`undelivered` のどれからでも `delivered` にします
+- `hcq redeliver` と `hcq req redeliver`、画面の `d` は、`undelivered` を `pending` に戻します。あとは `hcq wait` が知らせます
+- あなたが自分のシェルで `hcq get` を実行しても、読んだことにはなりません（`HCQ_FROM` が無いため）
+- 印を外した org（hc に戻した org）に残った `announced` は、`undelivered` として扱います。`hcq redeliver` が `hc send` で送り直します
+
+### 画面に出るもの
+
+| 表示 | 出るとき | することは |
+|---|---|---|
+| `待ち受けが動いていない: <org>`（見出しの下） | その org の `hcq wait` が動いていない | 司令塔がターンの途中なら、ターンが終わると届く。司令塔が止まっている（タブを閉じた、Esc で止めた）なら、司令塔を起動するか、ターンを 1 つ終わらせる |
+| `知らせる前` | `hcq wait` がまだ知らせていない | 待つ |
+| `司令塔が未読` | 知らせたが、司令塔がまだ読んでいない | 5 分おきに 3 回まで知らせ直すので、待つ |
+| `未配達` | 3 回知らせても読まれなかった | `d` で送り直す |
+| `知らせる相手なし` | 項目の届け先（`from`）が org 名と違う。待ち受けは org 名宛てのものだけを知らせる | 届け先のエージェントに、`hcq get <id>` で読むよう自分で伝える |
+
+回答した項目と閉じた依頼は、今までどおり既定の一覧から外れます。届けが進んでいないと分かったものは、既定の一覧に戻ります。`未配達`、`知らせる相手なし`、知らせ直しても読まれない `司令塔が未読`、5 分たっても `知らせる前` のままのもの、の 4 つです。
+
+### 環境変数
+
+| 環境変数 | 意味 |
+|---|---|
+| `HCQ_REANNOUNCE_EVERY` | 知らせ直す間隔。既定は `5m`。動きを確かめるときだけ `30s` などに短くする |

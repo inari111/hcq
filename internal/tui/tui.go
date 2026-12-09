@@ -72,12 +72,14 @@ type Model struct {
 	open      bool   // 1 列で、詳細を開いている
 
 	// キュー
-	items  []queue.Item
-	selOrg string // 選んでいる項目の org。id はキューの中でしか一意でないので (org, id) で指す
-	selID  string
-	detail *queue.Item
-	body   string
-	drafts map[string]string // key は itemKey
+	items []queue.Item
+	// waitStopped は、Rex で動く org のうち、待ち受け（hcq wait）が動いていないもの。見出しの下に出す
+	waitStopped []string
+	selOrg      string // 選んでいる項目の org。id はキューの中でしか一意でないので (org, id) で指す
+	selID       string
+	detail      *queue.Item
+	body        string
+	drafts      map[string]string // key は itemKey
 
 	// 進行中
 	board    overview.Board
@@ -171,10 +173,11 @@ type boardTickMsg struct{}
 type plansTickMsg struct{}
 
 type listMsg struct {
-	org   string
-	items []queue.Item
-	orgs  []string
-	err   error
+	org     string
+	items   []queue.Item
+	orgs    []string
+	stopped []string // 待ち受けが動いていない org
+	err     error
 }
 type detailMsg struct {
 	item queue.Item
@@ -238,8 +241,8 @@ func (m Model) loadList() tea.Cmd {
 		if org != "" && !containsOrg(orgs, org) {
 			return listMsg{org: org, orgs: orgs}
 		}
-		items, err := qs.List(org, queue.Filter{All: all})
-		return listMsg{org, items, orgs, err}
+		items, err := qs.List(org, queue.Filter{All: all, Stuck: true})
+		return listMsg{org: org, items: items, orgs: orgs, stopped: qs.WaitStopped(org), err: err}
 	}
 }
 
@@ -459,7 +462,7 @@ func (m Model) gotList(msg listMsg) (tea.Model, tea.Cmd) {
 		m.status = "読み込めない: " + msg.err.Error()
 		return m, nil
 	}
-	m.items, m.dirOrgs = msg.items, msg.orgs
+	m.items, m.dirOrgs, m.waitStopped = msg.items, msg.orgs, msg.stopped
 	if cmd := m.syncOrgs(); cmd != nil {
 		return m, cmd
 	}

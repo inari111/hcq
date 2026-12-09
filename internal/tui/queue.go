@@ -144,7 +144,10 @@ func (m Model) updateQueue(key string) (tea.Model, tea.Cmd) {
 		return m, m.run(func() (string, error) {
 			got, err := m.svc.Redeliver(context.Background(), org, id)
 			// Delivery が nil なのは、送っている間に AI が返事をしたとき。返事が来たので届いている
-			if err == nil && got.Delivery != nil && got.Delivery.State != queue.DeliveryDelivered {
+			switch {
+			case err == nil && got.Delivery != nil && got.Delivery.State == queue.DeliveryPending:
+				return requeuedText, nil
+			case err == nil && got.Delivery != nil && got.Delivery.State != queue.DeliveryDelivered:
 				return "まだ届かない: " + got.Delivery.Error, nil
 			}
 			return "送り直した", err
@@ -303,7 +306,42 @@ func queueTags(it queue.Item) string {
 	if it.Delivery != nil && it.Delivery.State == queue.DeliveryUndelivered {
 		tag += stWarn.Render(" 未配達")
 	}
-	return tag
+	return tag + noticeTag(it.Notice, " ")
+}
+
+// requeuedText は、Rex で動く org で、届かなかったものを送り直したときに出す文
+const requeuedText = "待ち受けがもう一度知らせるように戻した"
+
+// noticeTag は、Rex で動く org の届けについて、一覧の行に付ける印（未配達の印は、今までの場所で別に付ける）
+func noticeTag(notice, sep string) string {
+	switch notice {
+	case queue.NoticeUnread:
+		return stWarn.Render(sep + "司令塔が未読")
+	case queue.NoticeUnwatched:
+		return stWarn.Render(sep + "知らせる相手なし")
+	case queue.NoticeQueued:
+		return stMuted.Render(sep + "知らせる前")
+	}
+	return ""
+}
+
+// deliveryLines は、項目の届けについて詳細に出す行
+func deliveryLines(it queue.Item) []string {
+	d := it.Delivery
+	if d == nil {
+		return nil
+	}
+	switch {
+	case d.State == queue.DeliveryUndelivered:
+		return []string{stWarn.Render("届いていない: " + d.Error + "（d で送り直す）")}
+	case it.Notice == queue.NoticeUnread:
+		return []string{stWarn.Render(fmt.Sprintf("司令塔に知らせたが、まだ読まれていない（知らせ %d 回 · 最後は %s）", d.Attempts, d.At.Local().Format("15:04")))}
+	case it.Notice == queue.NoticeUnwatched:
+		return []string{stWarn.Render(fmt.Sprintf("届け先（%s）が org（%s）と違う。待ち受けは org 宛てのものだけを知らせるので、だれにも知らされない", it.From, it.Org))}
+	case it.Notice == queue.NoticeQueued:
+		return []string{stMuted.Render("司令塔には、待ち受け（hcq wait）がこれから知らせる")}
+	}
+	return nil
 }
 
 func priLabel(p string) string {
@@ -410,9 +448,9 @@ func (m Model) detailView(w, h int) string {
 			s += " — " + a.Comment
 		}
 		add(stOK.Render(s))
-		if it.Delivery != nil && it.Delivery.State == queue.DeliveryUndelivered {
-			add(stWarn.Render("届いていない: " + it.Delivery.Error + "（d で送り直す）"))
-		}
+	}
+	for _, l := range deliveryLines(*it) {
+		add(l)
 	}
 	if len(it.Thread) > 0 {
 		add("")

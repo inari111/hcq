@@ -23,6 +23,7 @@ const reqUsage = `hcq req - 進行中の依頼（司令塔に頼んだこと）�
   hcq req link <id> <キューの項目の id> --org <org>     キューの項目を依頼に紐づける（記録は依頼の側に持つ）
   hcq req ls   --org <org> [--all] [--json]            既定は終わっていない依頼と、閉じたことを司令塔に知らせられていない依頼。hc から子の状態を読んで添える
   hcq req redeliver [<id>] --org <org>               閉じたことを司令塔に知らせられなかった依頼を送り直す（id が無ければ org のすべて）
+  hcq req ack  <id> --org <org>                       ユーザーが閉じた知らせを読んで片付けたことを書く（Rex で動く org の司令塔が使う。書かないと、待ち受けがもう一度知らせる）
 
 waiting にできるのは、紐づいた未回答の項目があるときだけ（先に hcq add で項目を出し、hcq req link で紐づける）
 記録の場所: <HCQ_ROOT>/<org>/requests/<id>.json。requests ディレクトリが無い org ではエラーにする（作らない）
@@ -52,6 +53,8 @@ func cmdReq(args []string) error {
 		return cmdReqLs(rest)
 	case "redeliver":
 		return cmdReqRedeliver(rest)
+	case "ack":
+		return cmdReqAck(rest)
 	}
 	return fmt.Errorf("hcq req %s は無い\n\n%s", sub, reqUsage)
 }
@@ -70,6 +73,7 @@ func (w *where) requests() (*request.Store, *queue.Registry, string, error) {
 	if err != nil {
 		return nil, nil, "", err
 	}
+	st.Rex = reg.Rex(org)
 	return st, reg, org, nil
 }
 
@@ -204,8 +208,13 @@ func cmdReqLs(args []string) error {
 		if v.UserTurn > 0 {
 			fmt.Printf("    判断待ち %d 件\n", v.UserTurn)
 		}
-		if v.Undelivered() {
+		switch {
+		case v.Undelivered():
 			fmt.Printf("    閉じたことを司令塔に知らせられていない: %s\n", v.Delivery.Error)
+		case v.Notice == queue.NoticeUnread:
+			fmt.Printf("    閉じたことを司令塔に知らせたが、司令塔がまだ片付けていない（知らせ %d 回）\n", v.Delivery.Attempts)
+		case v.Notice == queue.NoticeQueued:
+			fmt.Println("    閉じたことを、待ち受けがまだ司令塔に知らせていない")
 		}
 	}
 	for _, c := range b.Unlinked {
@@ -236,6 +245,10 @@ func cmdReqRedeliver(args []string) error {
 		if err != nil {
 			return err
 		}
+		if st.Rex && r.Delivery.State == request.DeliveryPending {
+			fmt.Println(r.Delivery.State, "待ち受け（hcq wait）がもう一度知らせる")
+			return nil
+		}
 		fmt.Println(r.Delivery.State, r.Delivery.Error)
 		return nil
 	}
@@ -243,7 +256,30 @@ func cmdReqRedeliver(args []string) error {
 	if err != nil {
 		return err
 	}
+	if st.Rex {
+		fmt.Printf("待ち受け（hcq wait）がもう一度知らせるように戻したもの: %d 件\n", left)
+		return nil
+	}
 	fmt.Printf("届いていないもの: %d 件\n", left)
+	return nil
+}
+
+// cmdReqAck は、ユーザーが依頼を閉じた知らせを、司令塔が読んだことにする
+func cmdReqAck(args []string) error {
+	fs, w := newFlags("req ack")
+	id, err := oneID(fs, args)
+	if err != nil {
+		return err
+	}
+	st, _, _, err := w.requests()
+	if err != nil {
+		return err
+	}
+	r, err := st.Ack(id)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s  %s  %s\n", r.ID, r.Delivery.State, r.Title)
 	return nil
 }
 

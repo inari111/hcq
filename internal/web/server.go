@@ -148,7 +148,8 @@ func writeErr(w http.ResponseWriter, err error) {
 
 func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	items, err := s.svc.Queues.List(s.svc.Queues.Canonical(q.Get("org")), queue.Filter{All: q.Get("all") == "1"})
+	org := s.svc.Queues.Canonical(q.Get("org"))
+	items, err := s.svc.Queues.List(org, queue.Filter{All: q.Get("all") == "1", Stuck: true})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -173,7 +174,12 @@ func (s *Server) listItems(w http.ResponseWriter, r *http.Request) {
 	if queueOrgs == nil {
 		queueOrgs = []string{}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items, "orgs": orgs, "queue_orgs": queueOrgs, "now": time.Now()})
+	// wait_stopped は、Rex で動く org のうち、待ち受け（hcq wait）が動いていないもの
+	stopped := s.svc.Queues.WaitStopped(org)
+	if stopped == nil {
+		stopped = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items, "orgs": orgs, "queue_orgs": queueOrgs, "wait_stopped": stopped, "now": time.Now()})
 }
 
 // item は URL の (org, id) の項目とキューを返す

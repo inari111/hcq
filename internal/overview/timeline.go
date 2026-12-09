@@ -52,6 +52,8 @@ func Timeline(r request.Request, items []queue.Item, children []hc.Terminal) []E
 			e.Text, e.Warn = "閉じたことを司令塔に知らせられなかった: "+oneLine(d.Error), true
 		case request.DeliveryDelivered:
 			e.Text = "閉じたことを司令塔に知らせた"
+		case request.DeliveryAnnounced:
+			e.Text, e.Warn = "閉じたことを司令塔に知らせたが、司令塔がまだ片付けていない", true
 		default:
 			e.Text = "閉じたことを司令塔に知らせている"
 		}
@@ -110,6 +112,9 @@ func answerEvent(it queue.Item, a queue.Answer, ref string) Event {
 			e.Warn = true
 		case queue.DeliveryNoTarget:
 			s += " · 送り先なし"
+		case queue.DeliveryAnnounced:
+			s += " · 知らせたが、まだ読まれていない"
+			e.Warn = true
 		}
 	}
 	if a.Comment != "" {

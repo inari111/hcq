@@ -115,6 +115,48 @@ func (r *Registry) HasQueue(org string) bool {
 	return orgPattern.MatchString(org) && isDir(filepath.Join(r.Root, org, "queue"))
 }
 
+// rexMarker は、org が Rex で動くことを表す印（空のファイル）の名前
+const rexMarker = "rex"
+
+// Rex は、org が Rex で動くか（<Root>/<org>/rex のファイルがあるか）を返す。
+// Rex で動く org では、回答・コメント・依頼を閉じた知らせを hc send で送らず、司令塔の側の待ち受け（hcq wait）が拾う。
+// Dir を使うときは org のフォルダが無いので、いつも false（hc で動く org として扱う）
+func (r *Registry) Rex(org string) bool {
+	if r.Dir != "" || !orgPattern.MatchString(org) {
+		return false
+	}
+	st, err := os.Stat(filepath.Join(r.Root, org, rexMarker))
+	return err == nil && st.Mode().IsRegular()
+}
+
+// WaitLock は、org の待ち受け（hcq wait）が動いているあいだ持つロックのファイル（<Root>/<org>/wait.lock）を返す
+func (r *Registry) WaitLock(org string) string {
+	return filepath.Join(r.Root, org, "wait.lock")
+}
+
+// WaitStopped は、Rex で動く org のうち、待ち受けが動いていないものを名前の順に返す。org が空なら一覧に載る全 org を見る。
+// 待ち受けのロックを取れたら、動いていない（取ったロックはすぐ外す）。
+// 待ち受けが動いていないあいだ、その org の回答は司令塔に届かないので、画面に出す
+func (r *Registry) WaitStopped(org string) []string {
+	orgs := []string{org}
+	if org == "" {
+		orgs, _ = r.Orgs()
+	}
+	var out []string
+	for _, o := range orgs {
+		if !r.Rex(o) {
+			continue
+		}
+		unlock, ok, err := TryLock(r.WaitLock(o))
+		if err != nil || !ok {
+			continue
+		}
+		unlock()
+		out = append(out, o)
+	}
+	return out
+}
+
 // ErrNoRequests は org の requests ディレクトリが無いことを表す
 var ErrNoRequests = errors.New("進行中の依頼の記録が無い")
 
@@ -162,7 +204,7 @@ func (r *Registry) Store(org string) (*Store, error) {
 
 func (r *Registry) newStore(dir, org, ref string) *Store {
 	s := NewStore(dir)
-	s.Org, s.Ref = org, ref
+	s.Org, s.Ref, s.Rex = org, ref, r.Rex(org)
 	if r.Now != nil {
 		s.Now = r.Now
 	}

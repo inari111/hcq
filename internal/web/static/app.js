@@ -10,6 +10,8 @@ state.view = VIEWS.some(([v]) => v === params.get("view")) ? params.get("view") 
 state.req = { list: [], unlinked: [], hcError: "", enabled: true, sel: null, all: false, loaded: false, timelineOpen: new Set() };
 state.plan = { list: [], sel: null, all: false, loaded: false };
 const keyOf = (it) => `${it.org}/${it.id}`;
+// Rex で動く org で、届かなかったものを送り直したときに出す文
+const REQUEUED = "待ち受けがもう一度知らせるように戻した";
 
 const $ = (sel) => document.querySelector(sel);
 const el = (tag, attrs = {}, ...children) => {
@@ -64,6 +66,7 @@ async function loadList() {
     state.items = data.items;
     state.orgs = data.orgs;
     state.queueOrgs = data.queue_orgs || data.orgs;
+    renderWaitStopped(data.wait_stopped || []);
     renderOrgs();
     const mine = state.items.filter((i) => i.turn === "user").length;
     const theirs = state.items.filter((i) => i.turn === "agent").length;
@@ -130,11 +133,38 @@ async function loadDetail() {
   renderDetail();
 }
 
+// renderWaitStopped は、待ち受け（hcq wait）が動いていない org を、見出しの下に出す。
+// 待ち受けは、司令塔が知らせを受け取ってからそのターンを終えるまでのあいだも動いていない
+function renderWaitStopped(orgs) {
+  const p = $("#wait-stopped");
+  p.hidden = orgs.length === 0;
+  p.textContent = orgs.length ? `待ち受けが動いていない: ${orgs.join(", ")}（回答は、司令塔の今のターンが終わると届く。司令塔が止まっているなら届かない）` : "";
+}
+
+// noticeTag は、Rex で動く org の届けについて、一覧の行に付ける印（notice は hcq が決めた区分）
+function noticeTag(notice) {
+  if (notice === "unread") return el("span", { class: "tag warn" }, "司令塔が未読");
+  if (notice === "unwatched") return el("span", { class: "tag warn" }, "知らせる相手なし");
+  if (notice === "queued") return el("span", { class: "tag queued" }, "知らせる前");
+  return null;
+}
+
 function deliveryTag(it) {
   const d = it.delivery;
   if (!d) return null;
   if (d.state === "undelivered") return el("span", { class: "tag warn" }, "未配達");
   if (d.state === "delivered") return el("span", { class: "tag ok" }, "配達済み");
+  return noticeTag(it.notice);
+}
+
+// deliveryNote は、項目の届けについて詳細に出す行
+function deliveryNote(it) {
+  const d = it.delivery;
+  if (!d) return null;
+  if (d.state === "undelivered") return el("p", { class: "undelivered" }, `届いていない: ${d.error}（d で送り直す）`);
+  if (it.notice === "unread") return el("p", { class: "undelivered" }, `司令塔に知らせたが、まだ読まれていない（知らせ ${d.attempts} 回 · 最後は ${new Date(d.at).toLocaleTimeString("ja-JP")}）`);
+  if (it.notice === "unwatched") return el("p", { class: "undelivered" }, `届け先（${it.from}）が org（${it.org}）と違う。待ち受けは org 宛てのものだけを知らせるので、だれにも知らされない`);
+  if (it.notice === "queued") return el("p", { class: "kv" }, "司令塔には、待ち受け（hcq wait）がこれから知らせる");
   return null;
 }
 
@@ -181,8 +211,9 @@ function renderDetail() {
   if (it.answer) {
     const a = it.answer;
     d.append(el("p", { class: "answer" }, `回答: ${a.action}${a.choice ? " " + a.choice : ""}${a.comment ? " — " + a.comment : ""}（${a.via || ""} ${new Date(a.at).toLocaleString("ja-JP")}）`));
-    if (it.delivery?.state === "undelivered") d.append(el("p", { class: "undelivered" }, `届いていない: ${it.delivery.error}（d で送り直す）`));
   }
+  const note = deliveryNote(it);
+  if (note) d.append(note);
 
   if (it.thread?.length) {
     const th = el("div", { class: "thread" }, el("h3", {}, "やり取り"));
@@ -377,7 +408,7 @@ document.addEventListener("keydown", async (ev) => {
   else if (k === "d" && it.delivery?.state === "undelivered") {
     const r = await post(`${itemPath(it)}/redeliver`);
     // delivery が無いのは、送っている間に AI が返事をしたとき。返事が来たので届いている
-    if (r) { toast(!r.delivery || r.delivery.state === "delivered" ? "送り直した" : `まだ届かない: ${r.delivery.error}`); await loadDetail(); loadList(); }
+    if (r) { toast(!r.delivery || r.delivery.state === "delivered" ? "送り直した" : r.delivery.state === "pending" ? REQUEUED : `まだ届かない: ${r.delivery.error}`); await loadDetail(); loadList(); }
   }
 });
 
@@ -499,7 +530,7 @@ function renderRequestList() {
         state.org ? null : el("span", { class: "org" }, r.org),
         viewTag(r),
         r.user_turn ? el("span", {}, `判断待ち ${r.user_turn}`) : null,
-        r.delivery?.state === "undelivered" ? el("span", { class: "tag warn" }, "未配達") : null,
+        r.delivery?.state === "undelivered" ? el("span", { class: "tag warn" }, "未配達") : noticeTag(r.notice),
         el("span", {}, `${since(r.updated_at)}に更新`)),
       el("div", { class: "title" }, r.title),
       el("div", { class: "sub" }, kids)));
@@ -535,6 +566,8 @@ function renderRequestDetail() {
   if (r.summary) d.append(el("p", { class: "summary" }, r.summary));
   if (r.delivery?.state === "undelivered") d.append(el("p", { class: "undelivered" }, `閉じたことを司令塔に知らせられていない: ${r.delivery.error}（d で送り直す）`));
   else if (r.delivery?.state === "delivered") d.append(el("p", { class: "kv" }, `閉じたことを司令塔（${r.delivery.to}）に知らせた`));
+  else if (r.notice === "unread") d.append(el("p", { class: "undelivered" }, `閉じたことを司令塔に知らせたが、司令塔がまだ片付けていない（知らせ ${r.delivery.attempts} 回 · 最後は ${new Date(r.delivery.at).toLocaleTimeString("ja-JP")}）`));
+  else if (r.notice === "queued") d.append(el("p", { class: "kv" }, "閉じたことは、待ち受け（hcq wait）がこれから司令塔に知らせる"));
 
   d.append(el("h3", {}, "子"));
   if (state.req.hcError) d.append(el("p", { class: "kv" }, `（hc から読めない: ${state.req.hcError}）`));
@@ -646,11 +679,11 @@ async function onProgressKey(ev) {
   if (k === "x" && r.state !== "done" && r.state !== "dropped") {
     if (!confirm(`依頼「${r.title}」を閉じて、司令塔（${r.org}）に知らせますか`)) return;
     const res = await post(`${path}/close`);
-    if (res) toast(res.delivery?.state === "undelivered" ? `閉じた（未配達: ${res.delivery.error}。d で送り直す）` : "閉じて、司令塔に知らせた");
+    if (res) toast(res.delivery?.state === "undelivered" ? `閉じた（未配達: ${res.delivery.error}。d で送り直す）` : res.delivery?.state === "pending" ? "閉じた（司令塔には、待ち受けが知らせる）" : "閉じて、司令塔に知らせた");
     loadRequests();
   } else if (k === "d" && r.delivery?.state === "undelivered") {
     const res = await post(`${path}/redeliver`);
-    if (res) toast(res.delivery?.state === "delivered" ? "送り直した" : `まだ届かない: ${res.delivery.error}`);
+    if (res) toast(res.delivery?.state === "delivered" ? "送り直した" : res.delivery?.state === "pending" ? REQUEUED : `まだ届かない: ${res.delivery.error}`);
     loadRequests();
   } else if (k === "y") {
     const c = r.children.find((x) => x.state === "live");
