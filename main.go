@@ -28,23 +28,30 @@ const usage = `hcq - 判断キュー
 使い方:
   hcq add     項目を足す（司令塔・リードが使う）。作った id を出す
   hcq ls      未回答の項目を一覧する（--all / --from <名前> / --status <状態> / --turn user|agent / --json）
-  hcq get     項目を 1 件読む（hcq get <id> [--json]）
+  hcq get     項目を 1 件読む（hcq get <id> [--json]）。Rex で動く org では、HCQ_FROM が項目の from と同じなら、回答・コメントを読んだことにする
   hcq close   回答を処理し終えたことを書く（hcq close <id>）
   hcq answer  CLI から回答する（hcq answer <id> --action <回答> [--choice K] [--comment 文]）
-  hcq redeliver  届いていない回答・打ち返しを送り直す（hcq redeliver [<id>]）
+  hcq redeliver  届いていない回答・打ち返しを送り直す（hcq redeliver [<id>]）。Rex で動く org では、待ち受けがもう一度知らせるように戻す
   hcq reply   打ち返しに返事をする（AI が使う。hcq reply <id> --message 文 [--summary / --option / --recommend / --body-file]）
   hcq tui     ターミナルの画面を開く。org の指定が無ければ全 org（all）から始める（--layout auto|wide|column、--plans でプランの区画も出す）
   hcq serve   ブラウザの画面を 127.0.0.1 で開く（--port N / --no-open）。org の扱いは tui と同じ
   hcq plan    プランの TODO を一覧する・決まりの外のプランを登録する（hcq plan -h）
   hcq req     進行中の依頼を記録する・一覧する（hcq req -h）
+  hcq wait    司令塔に知らせるものが出るまで待つ。Rex で動く org の司令塔が hook から起動する（hcq wait -h）
 
 org の指定: --org、なければ環境変数 HCQ_ORG。tui / serve 以外は org が無いとエラーにする
 キューの場所: <HCQ_ROOT>/<org>/queue（HCQ_ROOT の既定は ~/.claude/commander）。このディレクトリがある org だけを扱う
   --dir か環境変数 HCQ_DIR を指定すると、そのディレクトリ 1 つだけを扱う（org の指定は要らない）
+回答の届け方: <HCQ_ROOT>/<org>/rex（空のファイル）がある org は Rex で動く org。回答・コメント・依頼を閉じたことを hc send で送らず、司令塔の側の hcq wait が知らせる
+  それ以外の org は、今までどおり hc send で送る
 `
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	err := run(os.Args[1:])
+	if code, ok := errors.AsType[exitStatus](err); ok {
+		os.Exit(int(code))
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "hcq:", err)
 		os.Exit(1)
 	}
@@ -164,6 +171,8 @@ func run(args []string) error {
 		return cmdPlan(rest)
 	case "req":
 		return cmdReq(rest)
+	case "wait":
+		return cmdWait(rest)
 	}
 	return fmt.Errorf("コマンド %q は無い\n\n%s", cmd, usage)
 }
@@ -340,6 +349,14 @@ func cmdGet(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Rex で動く org では、届け先の司令塔が読んだら、回答・コメントが届いたことにする。
+	// 印が無いと、待ち受け（hcq wait）が同じ知らせを出し直す。
+	// 印を書けなくても、読むのは続ける。読めないほうが、知らせ直されるより困る
+	if from := os.Getenv("HCQ_FROM"); st.Rex && from != "" {
+		if _, err := st.MarkRead(id, from); err != nil && !errors.Is(err, queue.ErrNotFound) {
+			fmt.Fprintln(os.Stderr, "hcq: 読んだ印を書けなかった（もう一度知らされる）:", err)
+		}
+	}
 	it, body, err := st.Get(id)
 	if err != nil {
 		return err
@@ -434,6 +451,12 @@ func cmdAnswer(args []string) error {
 	if it.Delivery.Error != "" {
 		fmt.Printf(", %s", it.Delivery.Error)
 	}
+	switch it.Notice {
+	case queue.NoticeQueued:
+		fmt.Print("。司令塔には、待ち受け（hcq wait）が知らせる")
+	case queue.NoticeUnwatched:
+		fmt.Printf("。届け先（%s）が org（%s）と違うので、だれにも知らされない", it.From, it.Org)
+	}
 	fmt.Println("）")
 	return nil
 }
@@ -448,6 +471,7 @@ func cmdRedeliver(args []string) error {
 	if err != nil {
 		return err
 	}
+	rex := svc.Queues.Rex(org)
 	if len(pos) == 1 {
 		it, err := svc.Redeliver(context.Background(), org, pos[0])
 		if err != nil {
@@ -458,12 +482,20 @@ func cmdRedeliver(args []string) error {
 			fmt.Println(queue.DeliveryDelivered)
 			return nil
 		}
+		if rex && it.Delivery.State == queue.DeliveryPending {
+			fmt.Println(it.Delivery.State, "待ち受け（hcq wait）がもう一度知らせる")
+			return nil
+		}
 		fmt.Println(it.Delivery.State, it.Delivery.Error)
 		return nil
 	}
 	left, err := svc.RedeliverAll(context.Background(), org)
 	if err != nil {
 		return err
+	}
+	if rex {
+		fmt.Printf("待ち受け（hcq wait）がもう一度知らせるように戻したもの: %d 件\n", left)
+		return nil
 	}
 	fmt.Printf("届いていないもの: %d 件\n", left)
 	return nil
