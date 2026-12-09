@@ -13,8 +13,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/inari111/hcq/internal/queue"
 )
 
 // 依頼の状態
@@ -67,6 +65,8 @@ func (r Request) Active() bool { return r.State != StateDone && r.State != State
 type Store struct {
 	Dir string
 	Org string
+	// Rex は、org が Rex で動くか（queue.Registry.Rex）。閉じた知らせを hc send で送らず、待ち受けに任せる
+	Rex bool
 	Now func() time.Time
 }
 
@@ -159,8 +159,8 @@ func (s *Store) read(path string) (Request, error) {
 	if s.Org != "" {
 		r.Org = s.Org
 	}
-	if d := r.Delivery; d != nil && queue.Abandoned(d.State, d.At, s.now()) {
-		d.State, d.Error = DeliveryUndelivered, queue.AbandonedError
+	if d := r.Delivery; d != nil {
+		*d = d.with(d.core().Settle(s.Rex, s.now()))
 	}
 	return r, nil
 }
