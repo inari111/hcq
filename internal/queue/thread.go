@@ -142,6 +142,7 @@ func (s *Store) Reply(id, comment, via string) (Item, error) {
 			state = DeliveryNoTarget
 		}
 		it.Delivery = &Delivery{State: state, At: e.At}
+		it.Notice = it.DeliveryNotice(s.Rex)
 		out = *it
 		return nil
 	}, func() error { return s.appendThread(id, e) })

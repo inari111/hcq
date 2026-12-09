@@ -31,6 +31,8 @@ type Store struct {
 	Dir string
 	Org string // 表示と項目の Org に使う名前。空でもよい
 	Ref string // CLI でこのキューを指す引数（--org acme など）。配達文に書く
+	// Rex は、org が Rex で動くか（Registry.Rex）。届けの状態の読み方（Delivery.Settle）と、画面に出す区分が変わる
+	Rex bool
 	Now func() time.Time
 }
 
@@ -223,6 +225,10 @@ type Filter struct {
 	From   string // 送り元で絞る
 	Status string // 状態で絞る（All より優先）
 	Turn   string // open の項目をボールの位置（user / agent）で絞る
+	// Stuck は、Rex で動く org の回答済みの項目のうち、届けが進んでいないと分かったもの（Item.Stuck）を含める（画面が使う）。
+	// Rex で動く org では、回答が届かなかったことが、回答した何分もあとに決まる。
+	// そのときに項目が一覧から消えたままだと、届かなかったことに気づけない
+	Stuck bool
 }
 
 // List は項目を優先度、作成日時の順に返す
@@ -258,7 +264,8 @@ func (s *Store) List(f Filter) ([]Item, error) {
 		// Turn で絞るのは、司令塔が拾い漏れを確かめるとき。後回しはユーザーが隠しただけなので除かない。
 		// open でない項目は Turn が空なので、下の Turn の比べで除かれる
 		case !f.All && f.Turn == "":
-			if it.Status != StatusOpen || it.Snoozed(now) {
+			stuck := f.Stuck && s.Rex && it.Status == StatusAnswered && it.Stuck(s.Rex, now)
+			if (it.Status != StatusOpen && !stuck) || it.Snoozed(now) {
 				continue
 			}
 		}
@@ -319,6 +326,7 @@ func (s *Store) Answer(id string, a Answer) (Item, error) {
 			state = DeliveryNoTarget
 		}
 		it.Delivery = &Delivery{State: state, At: a.At}
+		it.Notice = it.DeliveryNotice(s.Rex)
 		out = *it
 		return nil
 	})
@@ -353,10 +361,102 @@ func (s *Store) SetDelivery(id string, sentAt time.Time, sendErr error) (Item, e
 			d.Error = sendErr.Error()
 		}
 		it.Delivery = &d
+		it.Notice = it.DeliveryNotice(s.Rex)
 		out = *it
 		return nil
 	})
 	if errors.Is(err, errSuperseded) {
+		return out, nil
+	}
+	return out, err
+}
+
+// errUnchanged は、項目を読んだが、書き換えるものが無かったことを表す
+var errUnchanged = errors.New("変えるものが無い")
+
+// Announce は、to 宛ての待ち受けが項目を知らせる番かを、項目のロックの中で読み直して決め、決めたことを書く。
+// 見回りで読んだ項目から決めずに読み直すのは、その間に付いた新しいコメント（新しい pending）や、
+// 司令塔が読んだこと（delivered）を、古い判断で上書きしないため。
+//
+//   - StepAnnounce: announced を書いた。呼んだ側は、返した項目から文を作って司令塔に知らせる
+//   - StepGiveUp: undelivered を書いた
+//   - StepWait: 何も書いていない
+func (s *Store) Announce(id, to string, p AnnouncePolicy) (Item, Step, error) {
+	var out Item
+	step := StepWait
+	err := s.update(id, func(it *Item) error {
+		out = *it
+		if !it.Announceable(to) {
+			return errUnchanged
+		}
+		now := s.Now()
+		var d Delivery
+		switch step = p.Next(*it.Delivery, now); step {
+		case StepAnnounce:
+			d = it.Delivery.Announce(now)
+		case StepGiveUp:
+			d = it.Delivery.GiveUp(now)
+		default:
+			return errUnchanged
+		}
+		it.Delivery = &d
+		it.Notice = it.DeliveryNotice(s.Rex)
+		out = *it
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
+		return out, StepWait, nil
+	}
+	if err != nil {
+		return Item{}, StepWait, err
+	}
+	return out, step, nil
+}
+
+// MarkRead は、reader（司令塔の名前）が項目を読んだことを書き、読んだ時点の項目を返す。
+// delivered にするのは、reader が項目の from と同じで、まだ読まれていない届けがあるときだけ。
+// 待ち受けが知らせる条件（Announceable）と揃えて、知らせたのに読んだことにできない項目を作らない
+func (s *Store) MarkRead(id, reader string) (Item, error) {
+	var out Item
+	err := s.update(id, func(it *Item) error {
+		out = *it
+		if it.Delivery == nil || reader == "" || it.From != reader {
+			return errUnchanged
+		}
+		d, ok := it.Delivery.Read(s.Now())
+		if !ok {
+			return errUnchanged
+		}
+		it.Delivery = &d
+		it.Notice = it.DeliveryNotice(s.Rex)
+		out = *it
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
+		return out, nil
+	}
+	return out, err
+}
+
+// Requeue は、届かなかった項目を、待ち受けがもう一度知らせるように pending に戻す（Rex で動く org の送り直し）。
+// 届かなかった項目でなければ、何も書かずに今の項目を返す
+func (s *Store) Requeue(id string) (Item, error) {
+	var out Item
+	err := s.update(id, func(it *Item) error {
+		out = *it
+		if it.Delivery == nil {
+			return errUnchanged
+		}
+		d, ok := it.Delivery.Requeue(s.Now())
+		if !ok {
+			return errUnchanged
+		}
+		it.Delivery = &d
+		it.Notice = it.DeliveryNotice(s.Rex)
+		out = *it
+		return nil
+	})
+	if errors.Is(err, errUnchanged) {
 		return out, nil
 	}
 	return out, err
@@ -461,20 +561,22 @@ func (s *Store) read(id string) (Item, error) {
 	if s.Org != "" {
 		it.Org = s.Org
 	}
-	if d := it.Delivery; d != nil && Abandoned(d.State, d.At, s.Now()) {
-		d.State, d.Error = DeliveryUndelivered, AbandonedError
+	if it.Delivery != nil {
+		d := it.Delivery.Settle(s.Rex, s.Now())
+		it.Delivery = &d
 	}
 	th, err := s.readThread(id)
 	if err != nil {
 		return Item{}, err
 	}
 	it.Thread, it.Turn = th, turnOf(it.Status, th)
+	it.Notice = it.DeliveryNotice(s.Rex)
 	return it, nil
 }
 
 func (s *Store) write(it Item) error {
-	// やり取りとボールは thread.jsonl にある。item.json には書かない
-	it.Thread, it.Turn = nil, ""
+	// やり取りとボールは thread.jsonl にある。画面に出す区分は読むたびに作る。どれも item.json には書かない
+	it.Thread, it.Turn, it.Notice = nil, "", ""
 	b, err := json.MarshalIndent(it, "", "  ")
 	if err != nil {
 		return err
@@ -530,6 +632,26 @@ func lockFile(path string) (func(), error) {
 		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 		f.Close()
 	}, nil
+}
+
+// TryLock は path のロックを、待たずに取る。ほかのプロセスが持っていれば ok は false。
+// ロックは flock なので、持っているプロセスが終わると OS が外す（異常終了しても残らない）
+func TryLock(path string) (unlock func(), ok bool, err error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, false, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		f.Close()
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return func() {
+		syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+		f.Close()
+	}, true, nil
 }
 
 // writeFileAtomic は一時ファイルに書いてから rename で置き換える

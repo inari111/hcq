@@ -15,7 +15,7 @@ const (
 	StatusClosed   = "closed"   // リードが処理した
 )
 
-// 配達の状態
+// 配達の状態。Rex で動く org では、この 4 つに DeliveryAnnounced（delivery.go）が加わる
 const (
 	DeliveryPending     = "pending"
 	DeliveryDelivered   = "delivered"
@@ -91,6 +91,8 @@ type Item struct {
 	// Thread と Turn は thread.jsonl から読むたびに作る。item.json には書かない
 	Thread []ThreadEntry `json:"thread,omitempty"` // やり取り（打ち返しと AI の返事）
 	Turn   string        `json:"turn,omitempty"`   // open の項目のボール（user / agent）
+	// Notice は、届けについて画面に出す区分（DeliveryNotice）。読むたびに作る。item.json には書かない
+	Notice string `json:"notice,omitempty"`
 }
 
 // 種類ごとに受け付ける回答
