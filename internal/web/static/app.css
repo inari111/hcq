@@ -55,6 +55,8 @@ textarea { width: 100%; min-height: 5.5rem; font: inherit; padding: .5rem; backg
 .tag.reply { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
 .row.theirs .title { color: var(--muted); }
 .undelivered { background: var(--ng-bg); color: var(--ng-fg); border-radius: 8px; padding: .5rem .8rem; }
+#wait-stopped { margin: 0; padding: .35rem 1rem; background: var(--ng-bg); color: var(--ng-fg); border-bottom: 1px solid var(--border); font-size: .9rem; }
+.tag.queued { color: var(--muted); }
 .actions { color: var(--muted); font-size: .85rem; margin: .6rem 0; }
 .empty { color: var(--muted); }
 #toast { position: fixed; bottom: 1rem; left: 50%; transform: translateX(-50%); background: var(--fg); color: var(--bg);
