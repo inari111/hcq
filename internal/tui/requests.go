@@ -96,6 +96,9 @@ func (m Model) updateRequests(key string) (tea.Model, tea.Cmd) {
 				return doneMsg{text: err.Error(), reloadBoard: true}
 			case got.Undelivered():
 				return doneMsg{text: "依頼を閉じた（司令塔に知らせられなかった: " + deliveryError(got) + "。d で送り直す）", reloadBoard: true}
+			// 閉じたあとに pending のまま戻るのは、Rex で動く org だけ（hc で動く org は、送った結果を書いてから戻る）
+			case got.Delivery != nil && got.Delivery.State == request.DeliveryPending:
+				return doneMsg{text: "依頼を閉じた（司令塔（" + org + "）には、待ち受けが知らせる）", reloadBoard: true}
 			}
 			return doneMsg{text: "依頼を閉じて、司令塔（" + org + "）に知らせた", reloadBoard: true}
 		}
@@ -111,6 +114,8 @@ func (m Model) updateRequests(key string) (tea.Model, tea.Cmd) {
 				return doneMsg{text: err.Error(), reloadBoard: true}
 			case got.Undelivered():
 				return doneMsg{text: "まだ届かない: " + deliveryError(got), reloadBoard: true}
+			case got.Delivery != nil && got.Delivery.State == request.DeliveryPending:
+				return doneMsg{text: requeuedText, reloadBoard: true}
 			}
 			return doneMsg{text: "閉じたことを司令塔に送り直した", reloadBoard: true}
 		}
@@ -221,6 +226,10 @@ func (m Model) requestRows(w int) (entries [][]string, sel int) {
 			label += stWarn.Render(" · 未配達")
 			labelW += lipgloss.Width(" · 未配達")
 		}
+		if tag := noticeTag(r.Notice, " · "); tag != "" {
+			label += tag
+			labelW += lipgloss.Width(tag)
+		}
 		head := " "
 		if m.org == "" {
 			head += r.Org + "  "
@@ -294,8 +303,13 @@ func (m Model) requestDetail(w, h int) string {
 	}
 	add("")
 	add(viewStyle(r.View).Render("状態: "+r.ViewLabel) + stMuted.Render(fmt.Sprintf("（記録: %s · %s に更新、%s）", r.State, r.UpdatedAt.Local().Format("01/02 15:04"), ago(r.UpdatedAt, now))))
-	if r.Undelivered() {
+	switch {
+	case r.Undelivered():
 		add(stWarn.Render("閉じたことを司令塔に知らせられていない: " + deliveryError(r.Request) + "（d で送り直す）"))
+	case r.Notice == queue.NoticeUnread:
+		add(stWarn.Render(fmt.Sprintf("閉じたことを司令塔に知らせたが、司令塔がまだ片付けていない（知らせ %d 回 · 最後は %s）", r.Delivery.Attempts, r.Delivery.At.Local().Format("15:04"))))
+	case r.Notice == queue.NoticeQueued:
+		add(stMuted.Render("閉じたことは、待ち受け（hcq wait）がこれから司令塔に知らせる"))
 	}
 	if r.View == request.ViewNoUnanswered {
 		add(stWarn.Render("ユーザー待ち（waiting）だが、判断を送れる未回答の項目がキューに無い。回答した直後なら、司令塔が作業中に戻すのを待つ。" +
