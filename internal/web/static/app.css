@@ -109,3 +109,50 @@ code.path { overflow-wrap: anywhere; font-size: .85rem; }
 .timeline li.warn .text { color: var(--ng-fg); }
 .timeline .ref { color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 button.more { font: inherit; font-size: .85rem; color: var(--accent); background: none; border: 0; padding: .2rem 0; cursor: pointer; }
+/* ボード（4 つの列を横に並べる。詳細は、開いているときだけ右に出す） */
+main.board-view { grid-template-columns: 1fr; }
+main.board-view #list { border-right: 0; overflow: auto; }
+main.board-view #detail { display: none; }
+main.board-view.board-open { grid-template-columns: 1fr minmax(340px, 36%); }
+main.board-view.board-open #detail { display: block; border-left: 1px solid var(--border); }
+.board { display: grid; grid-template-columns: repeat(4, minmax(200px, 1fr)); gap: 1.2rem; padding: .6rem 1rem 3rem; align-items: start; min-width: 860px; }
+.col { border-top: 4px solid var(--border); }
+.col-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .5rem; padding: .6rem 0 .5rem; border-bottom: 1px solid var(--border); }
+.col-head > div { min-width: 0; }
+.col h2 { font-size: 1rem; margin: 0; }
+.col-head p { margin: 0; color: var(--muted); font-size: .8rem; }
+.col .n { font-size: 1.6rem; font-weight: 700; line-height: 1.1; }
+.col-your-turn { border-top-color: var(--accent); background: var(--accent-soft); border-radius: 0 0 8px 8px; padding: 0 .7rem .6rem; }
+.col-your-turn .col-head { border-bottom: 0; }
+.col-your-turn .n { color: var(--accent); }
+.col-check { border-top-color: var(--ng-fg); }
+.col-working { border-top-color: var(--ok-fg); }
+.card { padding: .55rem .15rem; border-bottom: 1px solid var(--border); cursor: pointer; }
+.col-your-turn .card { background: var(--bg); border: 0; border-radius: 6px; padding: .55rem .75rem; margin: 0 0 .5rem; }
+.card.sel { background: var(--sel); box-shadow: 0 0 0 2px var(--accent) inset; }
+.card .meta { color: var(--muted); font-size: .8rem; display: flex; gap: .5rem; align-items: baseline; }
+.card .meta .at { margin-left: auto; white-space: nowrap; }
+.card .title { font-weight: 600; overflow-wrap: anywhere; }
+.col-done .card .title { font-weight: 400; color: var(--muted); }
+.card .reason { color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+.card .reason.ng { color: var(--ng-fg); }
+.card .todo, .board-head .todo { font-size: .85rem; }
+.card .sub { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
+.card .sub.waiting { color: var(--fg); }
+.kids { display: flex; flex-wrap: wrap; gap: .1rem .8rem; color: var(--muted); font-size: .8rem; }
+.kid::before { content: ""; display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--muted); margin-right: .3rem; }
+.kid.s-working::before { background: var(--ok-fg); }
+.kid.s-done::before { background: var(--p2); }
+.kid.s-blocked::before { background: var(--p1); }
+.kid.s-error::before { background: var(--ng-fg); }
+.card progress { width: 6rem; height: .4rem; vertical-align: middle; accent-color: var(--accent); }
+button.fold { font: inherit; font-size: .85rem; color: var(--muted); background: none; border: 0; padding: .3rem 0; cursor: pointer; }
+.col .note { color: var(--muted); font-size: .8rem; margin: .6rem 0; }
+.board-head { border-bottom: 1px solid var(--border); margin-bottom: .8rem; padding-bottom: .3rem; }
+.board-head .nav { display: flex; justify-content: space-between; }
+.board-head p { margin: .3rem 0; }
+@media (max-width: 720px) {
+  main.board-view { grid-template-rows: 1fr; }
+  main.board-view.board-open { grid-template-columns: 1fr; grid-template-rows: 45% 1fr; }
+  main.board-view.board-open #detail { border-left: 0; border-top: 1px solid var(--border); }
+}

@@ -5,10 +5,12 @@ const token = params.get("token") || "";
 // org: 表示中の org（"" は all）。sel と drafts の key は "org/id"（id はキューの中でしか一意でない）
 const state = { org: params.get("org") || "", orgs: [], items: [], sel: null, showAll: false, detail: null, drafts: {}, commentMode: null };
 // view: 表示中の一覧（queue / requests / plans）。進行中とプランの状態は view ごとに持つ
-const VIEWS = [["queue", "キュー"], ["requests", "進行中"], ["plans", "プラン"]];
+const VIEWS = [["queue", "キュー"], ["requests", "進行中"], ["plans", "プラン"], ["board", "ボード"]];
 state.view = VIEWS.some(([v]) => v === params.get("view")) ? params.get("view") : "queue";
 state.req = { list: [], unlinked: [], hcError: "", enabled: true, sel: null, all: false, loaded: false, timelineOpen: new Set() };
 state.plan = { list: [], sel: null, all: false, loaded: false };
+// board: sel は選んだカードの key。open は詳細を開いているか。item は、依頼のカードの詳細の中で開いた項目（"org/id"）
+state.board = { cards: [], hidden: 0, childErrors: {}, sel: null, open: false, item: null, foldOpen: false, loaded: false };
 const keyOf = (it) => `${it.org}/${it.id}`;
 // Rex で動く org で、届かなかったものを送り直したときに出す文
 const REQUEUED = "待ち受けがもう一度知らせるように戻した";
@@ -52,6 +54,7 @@ function evidenceURL(it, name) {
 }
 
 function selItem() {
+  if (state.view === "board") return boardItem();
   return state.items.find((i) => keyOf(i) === state.sel) ?? null;
 }
 
@@ -97,6 +100,7 @@ function setOrg(org) {
   loadList();
   loadRequests();
   loadPlans();
+  loadBoard();
 }
 
 // switchOrg は all, org1, org2 ... の並びで delta だけ動かす
@@ -169,6 +173,7 @@ function deliveryNote(it) {
 }
 
 function renderList() {
+  if (state.view === "board") return renderBoard();
   if (state.view === "requests") return renderRequestList();
   if (state.view === "plans") return renderPlanList();
   const list = $("#list");
@@ -197,8 +202,14 @@ function renderList() {
 }
 
 function renderDetail() {
+  if (state.view === "board") return renderBoardDetail();
   if (state.view === "requests") return renderRequestDetail();
   if (state.view === "plans") return renderPlanDetail();
+  renderItemDetail();
+}
+
+// renderItemDetail は、項目の詳細（state.detail）を出す。キューの表示と、ボードで開いた項目で使う
+function renderItemDetail() {
   const d = $("#detail");
   d.replaceChildren();
   const it = state.detail;
@@ -290,6 +301,7 @@ function select(key) {
 }
 
 function move(delta) {
+  if (state.view === "board") return moveCard(delta);
   if (state.view === "requests") return moveIn(state.req, state.req.list, reqKey, delta);
   if (state.view === "plans") return moveIn(state.plan, state.plan.list, (p) => p.path, delta);
   if (!state.items.length) return;
@@ -311,6 +323,8 @@ async function answer(action, choice) {
     delete state.drafts[dk];
     state.commentMode = null;
     toast(res.delivery?.state === "undelivered" ? `回答した（未配達: ${res.delivery.error}）` : `回答した: ${action}${choice ? " " + choice : ""}`);
+    // ボードでは、回答したカードを選んだまま読み直す（カードは作業中か要確認の列に移る）
+    if (state.view === "board") { state.detail = null; itemChanged(); return; }
     const i = state.items.findIndex((x) => keyOf(x) === dk);
     state.detail = null;
     await loadList();
@@ -335,7 +349,7 @@ async function reply() {
     const st = res.delivery?.state;
     toast(st === "undelivered" ? `AI に返した（未配達: ${res.delivery.error}）` : st === "no-target" ? "コメントを残した（from が空なので送っていない）" : "AI に返した（項目は開いたまま）");
     state.detail = null;
-    await loadList(); // 項目は一覧に残るので、loadList が詳細も読み直す
+    await itemChanged(); // 項目は一覧に残るので、loadList が詳細も読み直す（ボードでは loadBoard が読み直す）
   } catch (e) {
     toast(e.message);
     if (/回答済み/.test(e.message)) loadList().then(loadDetail);
@@ -381,9 +395,21 @@ document.addEventListener("keydown", async (ev) => {
   else if (k === "[") switchOrg(-1);
   else if (k === "v" || k === "V") switchView(k === "v" ? 1 : -1);
   else if (k === "Tab") { ev.preventDefault(); toggleAll(); }
+  else if (state.view === "board") onBoardKey(ev, it);
   else if (state.view !== "queue") onProgressKey(ev);
-  else if (!it) return;
-  else if (/^[1-9]$/.test(k) && it.type === "decision") {
+  else if (it) onItemKey(ev, it);
+});
+
+// itemChanged は、項目を変えたあとに読み直す。ボードでは、カードの列も変わるので、ボードも読み直す
+async function itemChanged() {
+  if (state.view === "board") loadBoard();
+  await loadList();
+}
+
+// onItemKey は、詳細に出している項目へのキー。キューの表示と、ボードで開いた項目で使う
+async function onItemKey(ev, it) {
+  const k = ev.key;
+  if (/^[1-9]$/.test(k) && it.type === "decision") {
     const o = it.options?.[Number(k) - 1];
     if (o) answer("choose", o.key);
   } else if (k === "a" && it.primary_action) answer(it.primary_action);
@@ -398,19 +424,19 @@ document.addEventListener("keydown", async (ev) => {
     else { state.commentMode = "reply"; renderDetail(); }
   }
   else if (k === "s" && it.status === "open") {
-    if (await post(`${itemPath(it)}/snooze`, { minutes: 60 })) { toast("1 時間後回しにした"); loadList(); }
+    if (await post(`${itemPath(it)}/snooze`, { minutes: 60 })) { toast("1 時間後回しにした"); itemChanged(); }
   } else if (k === "b") {
     const r = await post(`${itemPath(it)}/brain`);
-    if (r) { toast(r.brain ? "brain の印を付けた" : "brain の印を外した"); state.detail = { ...it, brain: r.brain }; loadList(); }
+    if (r) { toast(r.brain ? "brain の印を付けた" : "brain の印を外した"); state.detail = { ...it, brain: r.brain }; itemChanged(); }
   } else if (k === "y" && it.copy) {
     try { await navigator.clipboard.writeText(it.copy); toast("コピーした"); } catch (e) { toast(`コピーできない: ${e.message}`); }
   } else if (k === "o" && it.evidence?.length) window.open(evidenceURL(it, it.evidence[0]), "_blank", "noopener");
   else if (k === "d" && it.delivery?.state === "undelivered") {
     const r = await post(`${itemPath(it)}/redeliver`);
     // delivery が無いのは、送っている間に AI が返事をしたとき。返事が来たので届いている
-    if (r) { toast(!r.delivery || r.delivery.state === "delivered" ? "送り直した" : r.delivery.state === "pending" ? REQUEUED : `まだ届かない: ${r.delivery.error}`); await loadDetail(); loadList(); }
+    if (r) { toast(!r.delivery || r.delivery.state === "delivered" ? "送り直した" : r.delivery.state === "pending" ? REQUEUED : `まだ届かない: ${r.delivery.error}`); await loadDetail(); itemChanged(); }
   }
-});
+}
 
 $("#show-all").addEventListener("change", () => toggleAll());
 
@@ -422,9 +448,12 @@ function setView(v) {
   const u = new URL(location.href);
   if (v === "queue") u.searchParams.delete("view"); else u.searchParams.set("view", v);
   history.replaceState(null, "", u);
+  layout();
   renderViews();
   renderList();
-  if (v === "queue") { state.detail = null; loadList(); } else renderDetail();
+  if (v === "queue") { state.detail = null; loadList(); }
+  else if (v === "board") { state.detail = null; renderDetail(); loadBoard(); }
+  else renderDetail();
 }
 
 function switchView(delta) {
@@ -437,23 +466,26 @@ function renderViews() {
     queue: state.items.filter((i) => i.status === "open").length,
     requests: state.req.list.filter((r) => r.state !== "done" && r.state !== "dropped").length,
     plans: state.plan.list.filter((p) => !p.finished).length,
+    board: state.board.cards.filter((c) => c.column === "your-turn" && !c.folded).length,
   };
   const nav = $("#views");
   nav.replaceChildren();
   for (const [v, label] of VIEWS) {
     nav.append(el("button", { type: "button", class: v === state.view ? "sel" : "", "aria-pressed": String(v === state.view), onclick: () => setView(v) }, `${label} ${counts[v]}`));
   }
-  const labels = { queue: "回答済み・後回しも表示", requests: "閉じた依頼も表示", plans: "終わったプランも表示" };
+  const labels = { queue: "回答済み・後回しも表示", requests: "閉じた依頼も表示", plans: "終わったプランも表示", board: "後回しにしたものも表示" };
   $("#show-all-label").textContent = labels[state.view];
-  $("#show-all").checked = state.view === "queue" ? state.showAll : state.view === "requests" ? state.req.all : state.plan.all;
+  $("#show-all").checked = state.view === "queue" ? state.showAll : state.view === "requests" ? state.req.all : state.view === "board" ? state.board.foldOpen : state.plan.all;
   if (state.view === "queue") $("#count").textContent = state.queueCount || "";
   else if (state.view === "requests") $("#count").textContent = state.req.hcError ? "子の状態: hc から読めない" : "";
+  else if (state.view === "board") $("#count").textContent = childErrorNote();
   else $("#count").textContent = "";
 }
 
 function toggleAll() {
   if (state.view === "queue") { state.showAll = !state.showAll; loadList(); }
   else if (state.view === "requests") { state.req.all = !state.req.all; loadRequests(); }
+  else if (state.view === "board") toggleFold();
   else { state.plan.all = !state.plan.all; loadPlans(); }
   renderViews();
 }
@@ -555,10 +587,10 @@ function bar(done, total) {
   return `[${"#".repeat(k)}${"-".repeat(n - k)}] ${done}/${total}`;
 }
 
-function renderRequestDetail() {
+// r は出す依頼。ボードは、選んだカードの依頼を渡す
+function renderRequestDetail(r = selRequest(), hcError = state.req.hcError) {
   const d = $("#detail");
   d.replaceChildren();
-  const r = selRequest();
   if (!r) { d.append(el("p", { class: "empty" }, state.req.list.length ? "依頼を選んでください" : "")); return; }
   d.append(el("div", { class: "meta" }, el("span", { class: "org" }, r.org), ` · 依頼 ${r.id} · ${new Date(r.created_at).toLocaleString("ja-JP")} から`));
   d.append(el("h1", {}, r.title));
@@ -570,7 +602,7 @@ function renderRequestDetail() {
   else if (r.notice === "queued") d.append(el("p", { class: "kv" }, "閉じたことは、待ち受け（hcq wait）がこれから司令塔に知らせる"));
 
   d.append(el("h3", {}, "子"));
-  if (state.req.hcError) d.append(el("p", { class: "kv" }, `（hc から読めない: ${state.req.hcError}）`));
+  if (hcError) d.append(el("p", { class: "kv" }, `（hc から読めない: ${hcError}）`));
   else if (!r.children.length) d.append(el("p", { class: "kv" }, "なし（子を起こすときに hc run --label hcq.req=" + r.id + " を付ける）"));
   else {
     const ul = el("ul", { class: "children" });
@@ -657,6 +689,7 @@ function timelineAt(at) {
 
 // openItem は紐づいたキューの項目へ移る
 function openItem(it) {
+  if (state.view === "board") return openBoardItem(it);
   const key = keyOf(it);
   if (it.status !== "open" && !state.showAll) state.showAll = true;
   state.sel = key;
@@ -664,7 +697,8 @@ function openItem(it) {
   setView("queue");
 }
 
-async function onProgressKey(ev) {
+// r は、キーを効かせる依頼。ボードは、選んだカードの依頼を渡す
+async function onProgressKey(ev, r = selRequest()) {
   const k = ev.key;
   if (state.view === "plans") {
     const p = state.plan.list.find((x) => x.path === state.plan.sel);
@@ -673,18 +707,17 @@ async function onProgressKey(ev) {
     }
     return;
   }
-  const r = selRequest();
   if (!r) return;
   const path = `/api/orgs/${encodeURIComponent(r.org)}/requests/${encodeURIComponent(r.id)}`;
   if (k === "x" && r.state !== "done" && r.state !== "dropped") {
     if (!confirm(`依頼「${r.title}」を閉じて、司令塔（${r.org}）に知らせますか`)) return;
     const res = await post(`${path}/close`);
     if (res) toast(res.delivery?.state === "undelivered" ? `閉じた（未配達: ${res.delivery.error}。d で送り直す）` : res.delivery?.state === "pending" ? "閉じた（司令塔には、待ち受けが知らせる）" : "閉じて、司令塔に知らせた");
-    loadRequests();
+    requestChanged();
   } else if (k === "d" && r.delivery?.state === "undelivered") {
     const res = await post(`${path}/redeliver`);
     if (res) toast(res.delivery?.state === "delivered" ? "送り直した" : res.delivery?.state === "pending" ? REQUEUED : `まだ届かない: ${res.delivery.error}`);
-    loadRequests();
+    requestChanged();
   } else if (k === "y") {
     const c = r.children.find((x) => x.state === "live");
     if (!c) { toast("生きている子が無い"); return; }
@@ -756,13 +789,332 @@ function renderPlanDetail() {
   d.append(el("p", { class: "actions" }, "y パスをコピー · TODO は md を直す（実装した子が [x] にする）"));
 }
 
+// ---- ボード ----
+
+// ボードの列（overview の Column*）。値・見出し・見出しの下の 1 行
+const COLUMNS = [
+  ["your-turn", "あなたの番", "あなたの回答か作業を待っている"],
+  ["check", "要確認", "止まっているか、届いていない"],
+  ["working", "作業中", "司令塔か子が進めている"],
+  ["done", "完了", "この 7 日に終わった"],
+];
+// カードの種類を、カードの上の行に出す語（依頼と、待ち受けが動いていない org のカードには出さない。org のカードは題で分かる）
+const KINDS = { item: "項目", child: "子" };
+// 依頼のカードの すること が、紐づいた項目の届けに効くとき（依頼の 9）の、その届けの印
+const ACTION_NOTICES = { redeliver: "undelivered", "tell-recipient": "unwatched", "resume-commander": "queued" };
+// 依頼の詳細の状態の印に、ボードの列を出す。印の色は、進行中の表示上の状態と同じものを使う
+const COLUMN_VIEWS = { "your-turn": "your-turn", check: "stale", working: "working", done: "done" };
+
+const selCard = () => state.board.cards.find((c) => c.key === state.board.sel) ?? null;
+const columnLabel = (col) => COLUMNS.find(([v]) => v === col)?.[1] ?? col;
+
+async function loadBoard() {
+  const org = state.org;
+  try {
+    const data = await api(`/api/board?${scopeQuery(false)}`);
+    if (org !== state.org) return;
+    // 名前の無い子は id が空なので、並びの番号で見分ける
+    data.cards.forEach((c, i) => { c.key = `${c.kind}/${c.org}/${c.id || "#" + i}`; });
+    const st = state.board;
+    // 選んでいたカードの、列の中で見えている高さ。後回しにして畳んだ中に入ったら、同じ高さのカードを選び直す
+    const old = selCard();
+    const row = old ? Math.max(0, boardColumn(old.column).findIndex((x) => x.key === old.key)) : 0;
+    Object.assign(st, { cards: data.cards, hidden: data.hidden_done, childErrors: data.child_errors || {}, loaded: true });
+    if (!selCard()) {
+      // 選んでいたカードが無くなった（7 日を過ぎた、子が終わった、org を切り替えた）。開いていた詳細も閉じる
+      Object.assign(st, { sel: firstCard()?.key ?? null, item: null, open: false });
+      if (state.view === "board") layout();
+    } else if (st.item && !openedItem(selCard())) st.item = null;
+    hideFolded(row);
+    renderViews();
+    if (state.view !== "board") return;
+    renderList();
+    // 開いている項目は読み直す（キューの表示と同じ。AI が選択肢を差し替えたのに古い詳細が残ると、1〜9 が見ていない選択肢を送る）
+    const it = boardItem();
+    if (it) { state.sel = keyOf(it); await loadDetail(); refreshBoardHead(); } else renderDetail();
+  } catch (e) {
+    if (state.view === "board") toast(`ボードを読み込めない: ${e.message}`);
+  }
+}
+
+// layout は、ボードのときに一覧の欄を横いっぱいに使い、詳細を開いているときだけ右に詳細を出す
+function layout() {
+  const main = $("main");
+  main.classList.toggle("board-view", state.view === "board");
+  main.classList.toggle("board-open", state.view === "board" && state.board.open);
+}
+
+// boardColumn は、列のカードのうち、j / k で動けるもの（畳んだ後回しは、開いているときだけ）
+function boardColumn(col) {
+  const cs = state.board.cards.filter((c) => c.column === col);
+  return state.board.foldOpen ? cs : cs.filter((c) => !c.folded);
+}
+
+// firstCard は、左の列から見て最初のカード
+function firstCard() {
+  for (const [col] of COLUMNS) {
+    const cs = boardColumn(col);
+    if (cs.length) return cs[0];
+  }
+  return null;
+}
+
+// openedItem は、依頼のカードの詳細の中で開いた項目。紐づいた項目から探す
+function openedItem(c) {
+  if (c?.kind !== "request" || !state.board.item) return null;
+  return c.request?.linked_items.find((it) => keyOf(it) === state.board.item) ?? null;
+}
+
+// boardItem は、ボードで詳細に出している項目（項目のカードか、依頼のカードの詳細の中で開いた項目）。無ければ null
+function boardItem() {
+  const c = selCard();
+  if (!c || !state.board.open) return null;
+  if (c.kind === "item") return { org: c.org, id: c.id };
+  return openedItem(c);
+}
+
+// openBoardDetail は、選んだカードの詳細を開く。項目なら、キューと同じ詳細を読み、同じキーで回答できるようにする
+function openBoardDetail() {
+  if (!selCard()) return;
+  state.board.open = true;
+  state.commentMode = null;
+  state.detail = null;
+  layout();
+  const it = boardItem();
+  if (it) state.sel = keyOf(it);
+  renderDetail();
+  if (it) loadDetail();
+}
+
+// closeBoardDetail は、詳細を閉じる。依頼の詳細の中で開いた項目からは、依頼に戻る（all なら、すぐ閉じる）
+function closeBoardDetail(all = false) {
+  const st = state.board;
+  if (!st.open) return;
+  if (st.item && !all) { st.item = null; openBoardDetail(); return; }
+  Object.assign(st, { open: false, item: null });
+  state.detail = null;
+  state.commentMode = null;
+  layout();
+  renderDetail();
+}
+
+// selectCard は、カードを選ぶ。詳細を開いているときは、詳細も選んだカードに替える
+function selectCard(key) {
+  const st = state.board;
+  if (!key || st.sel === key) return;
+  Object.assign(st, { sel: key, item: null });
+  renderList();
+  if (st.open) openBoardDetail();
+}
+
+// openCard は、押したカードを選んで、詳細を開く
+function openCard(key) {
+  Object.assign(state.board, { sel: key, item: null });
+  renderList();
+  openBoardDetail();
+}
+
+// openBoardItem は、依頼のカードの詳細の中で、紐づいた項目を開く。ボードを離れずに回答するため
+function openBoardItem(it) {
+  state.board.item = keyOf(it);
+  openBoardDetail();
+}
+
+// moveCard は、同じ列の中で delta だけ動く（j / k）
+function moveCard(delta) {
+  const c = selCard();
+  if (!c) { selectCard(firstCard()?.key); return; }
+  const cs = boardColumn(c.column);
+  const i = cs.findIndex((x) => x.key === c.key);
+  selectCard(cs[Math.min(cs.length - 1, Math.max(0, i + delta))]?.key);
+}
+
+// moveColumn は、隣の列（空の列は飛ばす）の、同じくらいの高さのカードへ動く（h / l）
+function moveColumn(delta) {
+  const c = selCard();
+  const from = c ? COLUMNS.findIndex(([v]) => v === c.column) : -1;
+  const row = c ? Math.max(0, boardColumn(c.column).findIndex((x) => x.key === c.key)) : 0;
+  for (let j = from + delta; j >= 0 && j < COLUMNS.length; j += delta) {
+    const cs = boardColumn(COLUMNS[j][0]);
+    if (cs.length) { selectCard(cs[Math.min(row, cs.length - 1)].key); return; }
+  }
+}
+
+function toggleFold() {
+  state.board.foldOpen = !state.board.foldOpen;
+  // 畳んだ中のカードを選んでいたら、畳んだすぐ上のカード（列の中で見えている最後のカード）を選び直す
+  const hid = hideFolded(Infinity);
+  renderViews();
+  if (state.view === "board") { renderList(); if (hid) renderDetail(); }
+}
+
+// hideFolded は、選んでいたカードが、畳んだ後回しの中に入って見えなくなったとき（s で後回しにした、tab で畳んだ）、
+// 同じ列の row 番目に見えているカード（列が空なら、最初のカード）を選び直し、詳細を閉じる。
+// 詳細が開いたままだと、そのあとのキー（a など）が、見えないカードの項目に効くため
+function hideFolded(row) {
+  const st = state.board;
+  const c = selCard();
+  if (!c?.folded || st.foldOpen) return false;
+  const cs = boardColumn(c.column);
+  Object.assign(st, { sel: (cs[Math.min(row, cs.length - 1)] ?? firstCard())?.key ?? null, item: null, open: false });
+  if (state.view === "board") layout();
+  return true;
+}
+
+// requestChanged は、依頼を変えたあとに読み直す。ボードでは、カードの列も変わるので、ボードも読み直す
+function requestChanged() {
+  loadRequests();
+  if (state.view === "board") loadBoard();
+}
+
+// childErrorNote は、子を読めなかった org を 1 行にする。読めない org では、止まった子（blocked・error）と、
+// 動いている子が無いまま更新の無い依頼を、要確認に出せない。読めない理由は、依頼の詳細の上の欄に出す
+function childErrorNote() {
+  const orgs = Object.keys(state.board.childErrors);
+  return orgs.length ? `子の状態を読めない: ${orgs.join(", ")}（止まった子は要確認に出ない）` : "";
+}
+
+function renderBoard() {
+  const list = $("#list");
+  list.replaceChildren();
+  const st = state.board;
+  if (!st.loaded) { list.append(el("p", { class: "empty pad" }, "読み込み中…")); return; }
+  const board = el("div", { class: "board" });
+  for (const [col, label, sub] of COLUMNS) {
+    const cs = st.cards.filter((c) => c.column === col);
+    const shown = cs.filter((c) => !c.folded);
+    const folded = cs.filter((c) => c.folded);
+    const box = el("section", { class: `col col-${col}`, "aria-label": label },
+      el("div", { class: "col-head" }, el("div", {}, el("h2", {}, label), el("p", {}, sub)), el("span", { class: "n" }, String(shown.length))));
+    for (const c of shown) box.append(cardEl(c));
+    if (folded.length) {
+      box.append(el("button", { type: "button", class: "fold", "aria-expanded": String(st.foldOpen), onclick: toggleFold }, `${st.foldOpen ? "▼" : "▶"} 後回しにしたもの ${folded.length} 件`));
+      if (st.foldOpen) for (const c of folded) box.append(cardEl(c));
+    }
+    if (col === "done" && st.hidden) box.append(el("p", { class: "note" }, `7 日より前に終わった ${st.hidden} 件は、出していない`));
+    else if (!cs.length) box.append(el("p", { class: "note" }, "なし"));
+    board.append(box);
+  }
+  list.append(board);
+  list.querySelector(".card.sel")?.scrollIntoView({ block: "nearest" });
+}
+
+// cardEl はカード 1 枚。上の行に org・種類・時刻、題、理由、すること、待っている項目、動いている子、プランの進み具合
+function cardEl(c) {
+  const card = el("div", { class: `card${c.key === state.board.sel ? " sel" : ""}`, onclick: () => openCard(c.key) },
+    el("div", { class: "meta" },
+      el("span", { class: "org" }, c.org),
+      KINDS[c.kind] ? el("span", {}, KINDS[c.kind]) : null,
+      c.dropped ? el("span", { class: "tag" }, "取り下げ") : null,
+      c.at ? el("span", { class: "at" }, since(c.at)) : null),
+    el("div", { class: "title" }, c.title));
+  if (c.reason) card.append(el("div", { class: `reason${c.column === "check" ? " ng" : ""}` }, c.reason));
+  if (c.action_label) card.append(el("div", { class: "todo" }, `すること: ${c.action_label}`));
+  if (c.kind === "item") card.append(el("div", { class: "sub" }, el("span", { class: `pri ${c.priority}` }, c.priority), ` ${c.type}`));
+  for (const w of c.waiting || []) {
+    card.append(el("div", { class: "sub waiting" }, el("span", { class: `pri ${w.priority}` }, w.priority), ` ${w.type} `, w.title, w.snoozed ? "（後回し）" : ""));
+  }
+  const kids = (c.children || []).filter((k) => k.live);
+  if (kids.length) card.append(el("div", { class: "kids" }, ...kids.map((k) => el("span", { class: `kid s-${k.status || "none"}` }, `${k.name || "名前の無い子"} ${k.status || "状態の報告なし"}`))));
+  const p = c.request?.plan_progress;
+  if (p?.total) card.append(el("div", { class: "sub plan" }, `プラン ${p.done}/${p.total} `, el("progress", { max: String(p.total), value: String(p.done) })));
+  return card;
+}
+
+function renderBoardDetail() {
+  const d = $("#detail");
+  const c = selCard();
+  if (!state.board.open || !c) { d.replaceChildren(); return; }
+  const it = boardItem();
+  if (it && state.detail && keyOf(state.detail) === keyOf(it)) renderItemDetail();
+  else if (it) d.replaceChildren(el("p", { class: "empty" }, "読み込み中…"));
+  else if (c.kind === "request") renderRequestDetail({ ...c.request, view: COLUMN_VIEWS[c.column], view_label: columnLabel(c.column) }, state.board.childErrors[c.org] || "");
+  else renderBoardOther(c);
+  d.prepend(boardHead(c));
+}
+
+// boardHead は、ボードの詳細の上の欄。カードの列・理由・すること。依頼の中で開いた項目なら、依頼に戻るボタンも出す
+function boardHead(c) {
+  const st = state.board;
+  const t = st.item ? null : requestTarget(c);
+  return el("div", { class: "board-head" },
+    el("div", { class: "nav" },
+      st.item ? el("button", { type: "button", class: "more", onclick: () => closeBoardDetail() }, `← 依頼「${c.title}」に戻る（Esc）`) : el("span"),
+      el("button", { type: "button", class: "more", onclick: () => closeBoardDetail(true) }, "閉じる")),
+    el("p", {}, viewTag({ view: COLUMN_VIEWS[c.column], view_label: columnLabel(c.column) }), c.reason ? ` ${c.reason}` : ""),
+    c.action_label ? el("p", { class: "todo" }, `すること: ${c.action_label}`) : null,
+    t ? el("p", { class: "actions" }, `Enter ${t.why}`) : null);
+}
+
+// requestTarget は、依頼の詳細で Enter を押したときに開く項目。あなたを待っている項目を先にし、無ければ、
+// 届けが止まっている項目（依頼の 9）を開く。依頼の詳細のキーでは、紐づいた項目を送り直せないため。
+// 閉じた依頼の すること は、依頼を閉じた知らせに効く（d）ので、項目は開かない
+function requestTarget(c) {
+  if (c?.kind !== "request") return null;
+  if (c.waiting?.length) return { org: c.org, id: c.waiting[0].id, why: "あなたを待っている項目を開く" };
+  if (["done", "dropped"].includes(c.request?.state)) return null;
+  const n = ACTION_NOTICES[c.action];
+  const it = n ? c.request?.linked_items.find((x) => x.notice === n) : null;
+  return it ? { org: it.org, id: it.id, why: "届けが止まっている項目を開く" } : null;
+}
+
+// refreshBoardHead は、詳細の上の欄だけを描き直す。項目の詳細を描き直すと、書きかけのコメント欄が初めに戻るため
+function refreshBoardHead() {
+  const c = selCard();
+  if (c) $("#detail .board-head")?.replaceWith(boardHead(c));
+}
+
+// renderBoardOther は、子と、待ち受けが動いていない org のカードの詳細
+function renderBoardOther(c) {
+  const d = $("#detail");
+  d.replaceChildren(el("div", { class: "meta" }, el("span", { class: "org" }, c.org), KINDS[c.kind] ? ` · ${KINDS[c.kind]}` : ""), el("h1", {}, c.title));
+  if (c.kind === "child") {
+    const k = c.children[0];
+    d.append(el("p", {}, `状態: ${k.status || "報告なし"}${k.status_at ? `（${since(k.status_at)}から）` : ""}`));
+    d.append(el("p", { class: "kv" }, "どの依頼にも紐づいていない子。依頼の作業なら、司令塔に、依頼に紐づけてもらう"));
+  } else if (c.kind === "org") {
+    d.append(el("p", { class: "kv" }, `${c.org} の待ち受け（hcq wait）が動いていない。回答と、依頼を閉じた知らせは、待ち受けが司令塔に知らせるまで届かない（いちばん古いものは ${since(c.at)}から残っている）`));
+  }
+}
+
+// onBoardKey はボードのキー。カードに効くキーは、詳細を開いているときだけ受ける。見えていないカードに効かせないため。
+// 項目を開いていればキューと同じキー、依頼を開いていれば進行中と同じキー（閉じる・送り直す・子に入るコマンド）
+async function onBoardKey(ev, it) {
+  const k = ev.key;
+  const st = state.board;
+  if (k === "h" || k === "l") return moveColumn(k === "l" ? 1 : -1);
+  if (k === "Escape") return closeBoardDetail();
+  if (k === "Enter") {
+    if (ev.target.tagName === "BUTTON") return; // ボタンの上の Enter は、ボタンが受ける
+    const t = st.open && !st.item ? requestTarget(selCard()) : null;
+    return t ? openBoardItem(t) : openBoardDetail();
+  }
+  if (!st.open) return;
+  const bi = boardItem();
+  if (bi) {
+    if (it && keyOf(it) === keyOf(bi)) await onItemKey(ev, it);
+    return;
+  }
+  const c = selCard();
+  if (c?.kind === "request") await onProgressKey(ev, c.request);
+}
+
+layout();
 renderOrgs();
 renderViews();
 renderList();
 loadList();
 loadRequests();
 loadPlans();
-// キューは 3 秒、進行中は hc を呼ぶので 10 秒、プランは 30 秒ごとに読み直す
+loadBoard();
+// キューは 3 秒、プランは 30 秒ごとに読み直す。進行中とボードは、hc を呼ぶので 10 秒ごと。
+// 出していないほうは、タブの数字のためだけなので 30 秒ごとにする。2 つを 10 秒ごとに読むと、hc を 2 倍に呼ぶ
 setInterval(() => { if (!document.hidden) loadList(); }, 3000);
-setInterval(() => { if (!document.hidden) loadRequests(); }, 10000);
+let ticks = 0;
+setInterval(() => {
+  if (document.hidden) return;
+  const slow = ticks++ % 3 === 0;
+  if (state.view !== "board" || slow) loadRequests();
+  if (state.view === "board" || slow) loadBoard();
+}, 10000);
 setInterval(() => { if (!document.hidden) loadPlans(); }, 30000);
