@@ -23,8 +23,8 @@ const (
 
 // ViewInput は表示上の状態を決める材料
 type ViewInput struct {
-	Children []hc.Terminal // その依頼の子（hc ls --all --label hcq.req=<id>）
-	HCOK     bool          // hc から読めたか。読めなければ「要確認」を付けない
+	Children []hc.Terminal // その依頼の子（hc で動く org は hc から、Rex で動く org は Rex から読んだもの）
+	HCOK     bool          // 子を読めたか（hc か Rex から）。読めなければ「要確認」を付けない
 	UserTurn int           // 紐づいたキューの項目のうち、ユーザーの番のものの数（数えるのは呼ぶ側）
 	// Unanswered は紐づいたキューの項目のうち、未回答のものの数（数えるのは呼ぶ側）
 	Unanswered int
@@ -83,14 +83,16 @@ func ViewLabel(v string) string {
 	return v
 }
 
-// Children は hc から読んだ子の terminal
+// Children は依頼の子。hc で動く org は hc から（LoadChildren）、Rex で動く org は Rex から（LoadRexChildren）読む
 type Children struct {
 	ByRequest map[string][]hc.Terminal // 依頼の id ごとの子（終わった子も含む）。生きている子には Title と StatusMS が入る
-	Unlinked  []hc.Terminal            // org のラベルは付いているが、hcq.req のラベルが無いか、その値に当たる依頼が無い生きている子
-	Err       error                    // hc から読めなかったときの理由。nil なら読めた
+	// Unlinked はどの依頼にも紐づかない、生きている子。hc で動く org では、org のラベルは付いているが、hcq.req のラベルが無いか、
+	// その値に当たる依頼が無いもの。Rex で動く org では、Claude Code が動いているタブのうち、どの依頼の記録にも無く、司令塔でもないもの
+	Unlinked []hc.Terminal
+	Err      error // hc か Rex から読めなかったときの理由。nil なら読めた
 }
 
-// OK は hc から読めたかを返す
+// OK は hc か Rex から読めたかを返す
 func (c Children) OK() bool { return c.Err == nil }
 
 // LoadChildren は終わっていない依頼ごとの子と、どの依頼にも紐づかない子を hc から読む
