@@ -82,6 +82,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/orgs/{org}/items/{id}/brain", s.auth(s.brain))
 	s.mux.HandleFunc("POST /api/orgs/{org}/items/{id}/redeliver", s.auth(s.redeliver))
 	s.progressRoutes()
+	s.boardRoutes()
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
