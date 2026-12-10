@@ -9,6 +9,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/inari111/hcq/internal/hc"
+	"github.com/inari111/hcq/internal/overview"
 	"github.com/inari111/hcq/internal/rex"
 )
 
@@ -146,5 +148,17 @@ func TestAllRexOrgsCallNoHC(t *testing.T) {
 	d.screen(t)
 	if calls := d.fake().Calls; len(calls) != 0 {
 		t.Fatalf("hc を呼んだ: %v", calls)
+	}
+}
+
+// 終わった子と生きている子がいるときは、進行中の一覧の 1 行目に生きている子を出す（y で写す子と同じ）
+func TestChildSummaryPrefersLive(t *testing.T) {
+	var m Model
+	r := overview.RequestView{Children: []hc.Terminal{
+		{Address: "block:a", Name: "example-ok1", State: hc.StateFinished},
+		{Address: "block:b", Name: "example-ok2", State: hc.StateLive, Status: "done"},
+	}}
+	if got := m.childSummary(r); got != "子 example-ok2  done ほか 1" {
+		t.Errorf("childSummary = %q", got)
 	}
 }

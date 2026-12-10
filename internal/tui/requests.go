@@ -208,7 +208,8 @@ func (m Model) childSummary(r overview.RequestView) string {
 	case len(r.Children) == 0:
 		return "子なし"
 	}
-	c := r.Children[0]
+	// 生きている子を先に出す（y で写す子と同じ）。終わった worker のあとに次の worker を紐づけたとき、終わった子で隠れないように
+	c, _ := attachTarget(r.Children)
 	s := "子 " + c.Label() + "  " + childState(c)
 	if n := len(r.Children) - 1; n > 0 {
 		s += fmt.Sprintf(" ほか %d", n)
