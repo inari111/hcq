@@ -63,6 +63,7 @@ type Model struct {
 	src       *overview.Source // 進行中の依頼とプランの出どころ。nil ならキューの区画だけを出す
 	orgs      []string         // タブに並べる org（dirOrgs と agentOrgs を MergeOrgs で合わせたもの）。切り替えの並びは all, orgs[0], orgs[1] ...
 	dirOrgs   []string         // queue か requests がある org（loadList で読む）
+	listOK    bool             // キューの一覧（と dirOrgs）を一度でも読めたか。読めるまでは、表示中の org を all に戻さない
 	agentOrgs []string         // live な司令塔の名前（loadAgents で読む）。queue も requests も無い org でも、これでタブに出す
 	org       string           // 表示中の org。空なら all（全 org をまとめて出す）
 	showAll   bool             // 回答済み・後回し・完了した依頼・終わったプラン・終わった terminal も出す
@@ -299,15 +300,16 @@ func containsOrg(orgs []string, org string) bool {
 }
 
 // syncOrgs はタブの並び（orgs）を作り直す。表示中の org がタブから消えたら（queue も requests も、
-// live な司令塔も無くなったら）all に戻し、区画を読み直す Cmd を返す。エージェントを一度も読めていない間は、
-// エージェントだけの org かどうかが分からないので戻さない
+// live な司令塔も無くなったら）all に戻し、区画を読み直す Cmd を返す。キューの一覧を一度も読めていない間と、
+// エージェントを一度も読めていない間は、その org にキューがあるか・司令塔だけの org かが分からないので戻さない。
+// 起動の直後は、エージェントの読み取りの失敗（hc が無いなど）が、キューの一覧より先に届くことがある
 func (m *Model) syncOrgs() tea.Cmd {
 	live := m.agentOrgs
 	if m.svc.Queues.Dir != "" {
 		live = nil // --dir / HCQ_DIR のときは、そのキュー 1 つだけを扱う
 	}
 	m.orgs = agents.MergeOrgs(m.dirOrgs, live)
-	if m.org == "" || containsOrg(m.orgs, m.org) || (m.hasAgents() && !m.agentsOK) {
+	if m.org == "" || containsOrg(m.orgs, m.org) || !m.listOK || (m.hasAgents() && !m.agentsOK) {
 		return nil
 	}
 	m.status = "org " + m.org + " のキューも依頼の記録も、動いている司令塔も無くなったので all に戻した"
@@ -463,6 +465,7 @@ func (m Model) gotList(msg listMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.items, m.dirOrgs, m.waitStopped = msg.items, msg.orgs, msg.stopped
+	m.listOK = true
 	if cmd := m.syncOrgs(); cmd != nil {
 		return m, cmd
 	}
