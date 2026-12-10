@@ -11,7 +11,8 @@ import (
 	"github.com/inari111/hcq/internal/rex"
 )
 
-// rexShare は、Rex から読んだセッションを使い回す時間。続けて読むときは、1 回の読み取りを分け合う
+// rexShare は、Rex から読んだセッションを使い回す時間。hcq の画面の依頼の区画とエージェントの区画は、
+// どちらも 10 秒おきに同じ org を読むので、続けて読むときは 1 回の読み取りを分け合う
 const rexShare = 3 * time.Second
 
 // checkViewOrg は tui / serve の --org を確かめる。空（all）は通す。
@@ -29,10 +30,11 @@ func checkViewOrg(reg *queue.Registry, org string) error {
 
 // viewSource は tui / serve に渡す、進行中とプランの出どころを作る。
 // --dir のときはプランを出さない（依頼は Source.Requests がエラーを返す）。
-// Rex で動く org の子は、rex.Reader から読む
+// Rex で動く org の子とタブは、依頼の区画とエージェントの区画が同じ rex.Reader から読む
 func viewSource(reg *queue.Registry) (*overview.Source, error) {
 	rx := &rex.Reader{Client: rexClient, TTL: rexShare}
-	src := &overview.Source{Queues: reg, HC: hcClient, Rex: rx, Sender: deliver.HC{}, Agents: &agents.Loader{HC: hcClient}}
+	src := &overview.Source{Queues: reg, HC: hcClient, Rex: rx, Sender: deliver.HC{},
+		Agents: &agents.Loader{HC: hcClient, Rex: rx, Queues: reg}}
 	if reg.Dir == "" {
 		dir, err := srcDir()
 		if err != nil {

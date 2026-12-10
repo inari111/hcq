@@ -3,7 +3,7 @@
 // ファイルの分け方:
 //
 //	tui.go       Model、読み込み、Update
-//	agents.go    エージェントの区画（hc の terminal の木・詳細・hc attach）
+//	agents.go    エージェントの区画（hc の terminal と、Rex で動く org のタブの木・詳細・hc attach）
 //	queue.go     キューの区画（一覧・詳細・回答と打ち返し）
 //	requests.go  進行中の区画（依頼の一覧・詳細・閉じる）
 //	plans.go     プランの区画（一覧・詳細・md を開く）
@@ -96,19 +96,22 @@ type Model struct {
 	selPlan  string // プランの md の絶対パス
 
 	// エージェント
-	agents      agents.Snapshot
-	agentsErr   string // hc ls が失敗した理由。前回読めた一覧は agents に残す
-	agentsOK    bool
-	selAgent    string // address
-	shells      bool   // 素のシェルも出す（. で切り替える）
-	self        string // hcq が動いている terminal の address（HC_TERMINAL_ID）。そこには入らない
-	herdrWS     string // hcq が動いている herdr の workspace（HERDR_ENV=1 のときの HERDR_WORKSPACE_ID）。空なら herdr の外
-	opening     bool   // o で herdr のタブを開いている途中。続けて押したときに、同じ名前のタブを 2 つ作らないため
-	screenSeq   int    // 選び直すたびに増やす。古い screenTickMsg を捨てる
-	screenAddr  string // screenLines を読んだ terminal
-	screenOK    bool
-	screenLines []string
-	screenErr   string
+	agents    agents.Snapshot
+	agentsErr string // 読めなかった理由（hc ls か Rex）。前回読めた一覧は agents に残す
+	// agentsErrFrom は読めなかった先（hc か Rex。両方なら「hc・Rex」）。agentsPartial は、ほかの読む先は読めて、一覧はそのぶん新しいこと
+	agentsErrFrom string
+	agentsPartial bool
+	agentsOK      bool
+	selAgent      string // address
+	shells        bool   // 素のシェルも出す（. で切り替える）
+	self          string // hcq が動いている terminal の address（HC_TERMINAL_ID）。そこには入らない
+	herdrWS       string // hcq が動いている herdr の workspace（HERDR_ENV=1 のときの HERDR_WORKSPACE_ID）。空なら herdr の外
+	opening       bool   // o で herdr のタブを開いている途中。続けて押したときに、同じ名前のタブを 2 つ作らないため
+	screenSeq     int    // 選び直すたびに増やす。古い screenTickMsg を捨てる
+	screenAddr    string // screenLines を読んだ terminal
+	screenOK      bool
+	screenLines   []string
+	screenErr     string
 
 	mode   mode
 	input  editor
@@ -302,7 +305,7 @@ func containsOrg(orgs []string, org string) bool {
 // syncOrgs はタブの並び（orgs）を作り直す。表示中の org がタブから消えたら（queue も requests も、
 // live な司令塔も無くなったら）all に戻し、区画を読み直す Cmd を返す。キューの一覧を一度も読めていない間と、
 // エージェントを一度も読めていない間は、その org にキューがあるか・司令塔だけの org かが分からないので戻さない。
-// 起動の直後は、エージェントの読み取りの失敗（hc が無いなど）が、キューの一覧より先に届くことがある
+// 起動の直後は、エージェントの読み取りの失敗（hc や rex が無いなど）が、キューの一覧より先に届くことがある
 func (m *Model) syncOrgs() tea.Cmd {
 	live := m.agentOrgs
 	if m.svc.Queues.Dir != "" {

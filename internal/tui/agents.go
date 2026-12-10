@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -78,10 +79,19 @@ func (m *Model) gotAgents(msg agentsMsg) tea.Cmd {
 	if msg.err != nil {
 		// 前回読めた一覧は残し、区画の先頭にエラーを出す。司令塔の org（agentOrgs）も残し、
 		// 一時的な失敗でタブが消えて all に戻らないようにする
-		m.agentsErr = msg.err.Error()
+		m.agentsErrFrom, m.agentsErr = errSource(msg.err)
+		m.agentsPartial = false
 	} else {
-		m.agents, m.agentsErr = msg.snap, ""
-		m.agentOrgs = msg.snap.Orgs
+		m.agents = msg.snap
+		m.agentsErrFrom, m.agentsErr, m.agentsPartial = "", "", false
+		if e := msg.snap.Err; e != nil {
+			// hc と Rex の片方だけ読めなかった。読めた分の一覧は新しい
+			m.agentsErrFrom, m.agentsErr, m.agentsPartial = e.From, e.Err.Error(), true
+		}
+		// hc を読まなかったとき（Rex で動く org を選んでいるときなど）は、司令塔の org が分からないので前の値を使い続ける
+		if msg.snap.OrgsOK {
+			m.agentOrgs = msg.snap.Orgs
+		}
 	}
 	if cmd := m.syncOrgs(); cmd != nil {
 		return cmd
@@ -143,12 +153,17 @@ func (m Model) loadScreen() tea.Cmd {
 	if !m.hasAgents() || m.selAgent == "" {
 		return nil
 	}
-	l, addr := m.src.Agents, m.selAgent
+	n := m.selAgentNode()
+	if n == nil {
+		return nil
+	}
+	l, t := m.src.Agents, n.Terminal
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), hcTimeout)
 		defer cancel()
-		lines, err := l.Screen(ctx, addr, screenLines)
-		return screenMsg{addr, lines, err}
+		// Rex のタブは rex capture、hc の terminal は hc read で読む
+		lines, err := l.ScreenOf(ctx, t, screenLines)
+		return screenMsg{t.Address, lines, err}
 	}
 }
 
@@ -161,6 +176,32 @@ func (m *Model) gotScreen(msg screenMsg) {
 	if msg.err != nil {
 		m.screenLines, m.screenErr = nil, msg.err.Error()
 	}
+}
+
+// errSource は、エージェントを読めなかったエラーを、読めなかった先（hc か Rex）と理由に分ける
+func errSource(err error) (from, msg string) {
+	var se *agents.SourceError
+	if errors.As(err, &se) {
+		return se.From, se.Err.Error()
+	}
+	return "hc", err.Error()
+}
+
+// scopeSources は、表示中の org（all なら一覧に載る org）の子とエージェントを、hc と Rex のどちらから読むかを返す。
+// 読み込み中の文に使う
+func (m Model) scopeSources() (fromHC, fromRex bool) {
+	q := m.svc.Queues
+	if m.org != "" {
+		return !q.Rex(m.org), q.Rex(m.org)
+	}
+	for _, o := range m.dirOrgs {
+		if q.Rex(o) {
+			fromRex = true
+		} else {
+			fromHC = true
+		}
+	}
+	return fromHC || !fromRex, fromRex
 }
 
 // attachCommand は hc attach を TUI を止めて実行する。テストでは差し替える
@@ -246,6 +287,20 @@ func (m Model) updateAgents(key string) (tea.Model, tea.Cmd) {
 		m.status = label + " は終わった terminal なので入れない・開けない"
 		return m, nil
 	}
+	if p := n.Rex; p != nil {
+		// Rex で動く org のタブは、hcq から開かない（Rex の Remote Control を使わない）。開く場所を出し、画面を読むコマンドを写す
+		switch key {
+		case "t", "o":
+			m.status = "Rex.app で、" + p.Where() + " を開く（hcq からは開かない）"
+			return m, nil
+		case "y":
+			text := p.Capture
+			return m, m.run(func() (string, error) {
+				return "「" + text + "」をコピーした（Rex のペインに貼ると、" + label + " の画面を読める。開くのは Rex.app で）", clipboard(text)
+			})
+		}
+		return m, nil
+	}
 	switch key {
 	case "t":
 		if addr == m.self {
@@ -304,7 +359,7 @@ func statusStyle(s string) lipgloss.Style {
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
 	case "blocked":
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("3")).Bold(true)
-	case "done":
+	case "done", "idle": // idle は Rex で動く org の Claude Code が報告する、止まっている状態
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("4"))
 	case "error":
 		return lipgloss.NewStyle().Foreground(lipgloss.Color("1")).Bold(true)
@@ -360,15 +415,17 @@ func (m Model) finishedAgents() int {
 	return n
 }
 
-// agentRows はエージェントの一覧。1 terminal 1 行で、子は字下げする。hc から読めないときは先頭にエラーの行
+// agentRows はエージェントの一覧。1 terminal 1 行で、子は字下げする。hc か Rex から読めないときは先頭にエラーの行
 func (m Model) agentRows(w int) (entries [][]string, sel int) {
 	sel = -1
 	// エラーは一覧の行として出す（空の区画として畳まれないように）
 	switch {
+	case m.agentsErr != "" && m.agentsPartial:
+		entries = append(entries, []string{stWarn.Render(truncate(" "+m.agentsErrFrom+" から読めない（そのぶんは出ていない）: "+m.agentsErr, w))})
 	case m.agentsErr != "" && len(m.agents.Nodes) > 0:
-		entries = append(entries, []string{stWarn.Render(truncate(" hc から読めない（前回の一覧）: "+m.agentsErr, w))})
+		entries = append(entries, []string{stWarn.Render(truncate(" "+m.agentsErrFrom+" から読めない（前回の一覧）: "+m.agentsErr, w))})
 	case m.agentsErr != "":
-		entries = append(entries, []string{stWarn.Render(truncate(" hc から読めない: "+m.agentsErr, w))})
+		entries = append(entries, []string{stWarn.Render(truncate(" "+m.agentsErrFrom+" から読めない: "+m.agentsErr, w))})
 	}
 	now := m.now()
 	// terminal の ID（t96 など）は字下げの前に幅を揃えて出す。キューの本文に出る ID から行を探せるように
@@ -386,9 +443,17 @@ func (m Model) agentRows(w int) (entries [][]string, sel int) {
 func (m Model) agentIDWidth() int {
 	idW := 0
 	for _, n := range m.agents.Nodes {
-		idW = max(idW, lipgloss.Width(n.Address))
+		idW = max(idW, lipgloss.Width(agentID(n)))
 	}
 	return idW
+}
+
+// agentID は ID の列に出す文字。hc の terminal は address（t96 など）。Rex のタブは何も出さない（block ID は 42 文字と長いため）
+func agentID(n agents.Node) string {
+	if n.Rex != nil {
+		return ""
+	}
+	return n.Address
 }
 
 // agentLine はエージェントの一覧の 1 行。extra は状態の後ろに添える知らせ（畳んだ子の数など）で、名前を切る前に幅に入れる
@@ -396,8 +461,8 @@ func (m Model) agentLine(n agents.Node, idW, w int, now time.Time, extra string)
 	focused := m.focus == paneAgents
 	isSel := n.Address == m.selAgent
 	indent := strings.Repeat("  ", n.Depth)
-	id := stMuted.Render(pad(n.Address, idW))
-	head := " " + pad(n.Address, idW) + " " + indent
+	id := stMuted.Render(pad(agentID(n), idW))
+	head := " " + pad(agentID(n), idW) + " " + indent
 	st, style := agentStatus(n)
 	since := ""
 	if at := n.StatusAt(); !at.IsZero() {
@@ -447,9 +512,15 @@ func (m Model) agentLine(n agents.Node, idW, w int, now time.Time, extra string)
 func (m Model) agentsEmpty() string {
 	switch {
 	case !m.agentsOK:
+		switch fromHC, fromRex := m.scopeSources(); {
+		case fromHC && fromRex:
+			return "読み込み中…（hc ls と Rex から読んでいる）"
+		case fromRex:
+			return "読み込み中…（Rex から読んでいる）"
+		}
 		return "読み込み中…（hc ls を読んでいる）"
 	case m.agentsErr != "":
-		return "hc から読めない: " + m.agentsErr
+		return m.agentsErrFrom + " から読めない: " + m.agentsErr
 	case m.agents.Hidden > 0:
 		return fmt.Sprintf("エージェントはいない（シェル %d を隠している。. で出す）", m.agents.Hidden)
 	}
@@ -468,6 +539,10 @@ func (m Model) agentDetail(w, h int) string {
 	now := m.now()
 	add(stBold.Render(n.Label()))
 	meta := []string{n.Address}
+	if n.Rex != nil {
+		// Rex のタブは、hcq から開かないので、Rex.app で開く場所をいつも出す
+		meta = []string{n.Rex.Where()}
+	}
 	for _, s := range []string{n.Template, n.Agent} {
 		if s != "" {
 			meta = append(meta, s)
@@ -512,7 +587,11 @@ func (m Model) agentDetail(w, h int) string {
 		add(stMuted.Render("（hc get が読めていないので、題・labels・経過は出ていない）"))
 	}
 	add("")
-	add(stBold.Render("画面の末尾") + stMuted.Render("（hc read）"))
+	if n.Rex != nil {
+		add(stBold.Render("画面の末尾") + stMuted.Render("（rex capture）"))
+	} else {
+		add(stBold.Render("画面の末尾") + stMuted.Render("（hc read）"))
+	}
 	switch {
 	case m.screenAddr != n.Address || !m.screenOK:
 		add("  " + stMuted.Render("読み込み中…"))
@@ -529,7 +608,10 @@ func (m Model) agentDetail(w, h int) string {
 	}
 	add("")
 	var keys []string
-	if n.Live() {
+	switch {
+	case n.Rex != nil:
+		keys = append(keys, "t・o Rex.app で開く場所を出す（hcq からは開かない）", "y 画面を読む rex capture をコピー")
+	case n.Live():
 		keys = append(keys, "t 入る（hc attach。ctrl+\\ で戻る）", "o 新しいタブで開く（herdr）", "y hc attach をコピー")
 	}
 	if m.shells {

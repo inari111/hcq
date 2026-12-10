@@ -1,11 +1,15 @@
-// Package agents は hc の live な terminal（All なら終わった terminal も）を、親子の木にして並べる。TUI のエージェントの区画が使う
+// Package agents は hc の live な terminal（All なら終わった terminal も）と、Rex で動く org のタブを、親子の木にして並べる。
+// TUI のエージェントの区画が使う
 //
 // hc ls を毎回読み、表示に出すものだけ hc get で title・labels・status_ms を足す。
-// hc get は回数が増えるので、hc ls の中身が変わったものか、しばらくたったものだけ読み直す
+// hc get は回数が増えるので、hc ls の中身が変わったものか、しばらくたったものだけ読み直す。
+// Rex で動く org（<HCQ_ROOT>/<org>/rex がある org）のタブは、Rex のセッション <org> を読んで作り、hc は呼ばない
 package agents
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -15,6 +19,7 @@ import (
 
 	"github.com/inari111/hcq/internal/hc"
 	"github.com/inari111/hcq/internal/queue"
+	"github.com/inari111/hcq/internal/rex"
 )
 
 // MaxAge は hc get の結果を使い回す長さ。hc ls の中身が変わらなくても、これを過ぎたら読み直す（title が変わるため）
@@ -39,7 +44,21 @@ type Snapshot struct {
 	// Orgs は live な司令塔（template が commander）の名前を、名前の順に並べたもの。org で絞る前の hc ls から作るので、
 	// どの org を選んでいても同じになる。TUI はこれを org のタブに足す（MergeOrgs）
 	Orgs []string
+	// OrgsOK は、Orgs を hc ls から作ったか。hc を読まなかったとき（Rex で動く org を選んでいるときなど）と、
+	// hc から読めなかったときは false で、TUI は前の Orgs を使い続ける
+	OrgsOK bool
+	// Err は、読む先の一部（hc か、Rex で動く org のどれか）から読めなかった理由。そのぶんの行は Nodes に無い。全部読めたら nil
+	Err *SourceError
 }
+
+// SourceError は、どこ（hc か Rex）から読めなかったかを添えたエラー
+type SourceError struct {
+	From string // hc か Rex。両方なら「hc・Rex」
+	Err  error
+}
+
+func (e *SourceError) Error() string { return e.From + " から読めない: " + e.Err.Error() }
+func (e *SourceError) Unwrap() error { return e.Err }
 
 // Options は読み込みの指定
 type Options struct {
@@ -50,11 +69,14 @@ type Options struct {
 	Orgs []string
 }
 
-// Loader は hc から木を読む。キャッシュを持つのでポインタで使う。複数の goroutine から呼んでよい
+// Loader は hc と Rex から木を読む。キャッシュを持つのでポインタで使う。複数の goroutine から呼んでよい
 type Loader struct {
 	HC  hc.Client
-	Src string           // HCQ_SRC。cwd で org を見分けるのに使う。空なら cwd では見分けない
-	Now func() time.Time // キャッシュの古さの判定に使う。nil なら time.Now
+	Rex *rex.Reader // Rex で動く org のタブを読む。nil なら、そうした org は「Rex から読めない」
+	// Queues は、hcq が知っている org と、そのうち Rex で動く org（印のある org）を見分けるのに使う。nil なら全部 hc から読む
+	Queues *queue.Registry
+	Src    string           // HCQ_SRC。cwd で org を見分けるのに使う。空なら cwd では見分けない
+	Now    func() time.Time // キャッシュの古さの判定に使う。nil なら time.Now
 
 	mu    sync.Mutex
 	cache map[string]entry
@@ -93,8 +115,128 @@ func cacheKey(t hc.Terminal) string {
 	return fmt.Sprintf("%s|%s|%d|%s|%s|%s", t.Status, t.State, t.Turn, t.Name, t.Parent, t.Template)
 }
 
-// Load は hc ls を読んで木を返す。hc ls が失敗したらエラーを返す。hc get の失敗は、その行を hc ls の情報だけで出す
+// Load は木を返す。hc で動く org の terminal は hc ls（と hc get）から、Rex で動く org のタブは Rex から読む
+//
+//   - org を選んでいて、その org が Rex で動くなら、Rex のセッション <org> だけを読み、hc は呼ばない
+//   - all で、hcq が知っている org の全部が Rex で動くなら、hc は呼ばない。hc で動く org が 1 つでもあれば、今までどおり hc も読む
+//   - 読む先が 1 つだけで、それが失敗したらエラーを返す。読む先が複数で、一部だけ失敗したら、読めた分の木と Snapshot.Err を返す。
+//     全部失敗したら *SourceError を返す
+//   - hc get の失敗は、その行を hc ls の情報だけで出す
 func (l *Loader) Load(ctx context.Context, opt Options) (Snapshot, error) {
+	rexOrgs, useHC := l.sources(opt.Org)
+	if len(rexOrgs) == 0 {
+		return l.loadHC(ctx, opt)
+	}
+	var snap Snapshot
+	var from, msgs []string
+	ok := 0
+	if useHC {
+		s, err := l.loadHC(ctx, opt)
+		if err != nil {
+			from, msgs = append(from, "hc"), append(msgs, err.Error())
+		} else {
+			snap, ok = s, ok+1
+		}
+	}
+	for _, st := range l.Rex.Sessions(ctx, rexOrgs) {
+		if st.Err != nil {
+			from, msgs = append(from, "Rex"), append(msgs, st.Name+": "+st.Err.Error())
+			continue
+		}
+		ok++
+		nodes, hidden := rexNodes(st, opt.Shells)
+		snap.Nodes = append(snap.Nodes, nodes...)
+		snap.Hidden += hidden
+	}
+	if len(msgs) == 0 {
+		return snap, nil
+	}
+	e := &SourceError{From: strings.Join(slices.Compact(from), "・"), Err: errors.New(strings.Join(msgs, " / "))}
+	if ok == 0 {
+		return Snapshot{}, e
+	}
+	snap.Err = e
+	return snap, nil
+}
+
+// sources は読む先を決める。rexOrgs は Rex から読む org、useHC は hc も読むか
+func (l *Loader) sources(org string) (rexOrgs []string, useHC bool) {
+	q := l.Queues
+	if q == nil || q.Dir != "" {
+		return nil, true
+	}
+	if org != "" {
+		if q.Rex(org) {
+			return []string{org}, false
+		}
+		return nil, true
+	}
+	orgs, err := q.Orgs()
+	if err != nil || len(orgs) == 0 {
+		return nil, true
+	}
+	for _, o := range orgs {
+		if q.Rex(o) {
+			rexOrgs = append(rexOrgs, o)
+		} else {
+			useHC = true
+		}
+	}
+	return rexOrgs, useHC
+}
+
+// rexNodes は、Rex のセッション 1 つ（Rex で動く org）のペインを木にする。司令塔のタブ（<org>-commander）で Claude Code が動いていれば、
+// それを根にして、ほかのペインを子にする。司令塔がいなければ、全部を根にする。
+// Claude Code が動いていないペインは素のシェルとして扱い、shells が false なら隠して数える
+func rexNodes(st rex.SessionState, shells bool) (nodes []Node, hidden int) {
+	var root *rex.Pane
+	for i, p := range st.Panes {
+		if p.Tab == rex.CommanderTab(st.Name) && p.Claude != nil {
+			root = &st.Panes[i]
+			break
+		}
+	}
+	var kids []Node
+	for _, p := range st.Panes {
+		if root != nil && p.Block == root.Block {
+			continue
+		}
+		t := paneTerminal(st.Name, p)
+		if IsShell(t) && !shells {
+			hidden++
+			continue
+		}
+		kids = append(kids, Node{Terminal: t, Shell: IsShell(t), Detailed: true})
+	}
+	if root == nil {
+		return kids, hidden
+	}
+	nodes = append(nodes, Node{Terminal: paneTerminal(st.Name, *root), Detailed: true, Children: len(kids)})
+	for _, k := range kids {
+		k.Depth = 1
+		k.Parent = root.Block
+		nodes = append(nodes, k)
+	}
+	return nodes, hidden
+}
+
+// paneTerminal は Rex のペインを木の行（hc.Terminal の形）にする。Claude Code が動いていれば、Rex に報告した状態・文・時刻を入れる。
+// 動いていなければ、素のシェル（agent も status も無い、動いている terminal）にする
+func paneTerminal(org string, p rex.Pane) hc.Terminal {
+	t := hc.Terminal{Address: p.Block, Name: cmp.Or(p.Tab, p.Block), State: hc.StateLive, Rex: rex.NewPlace(org, p.Tab, p.Block)}
+	if c := p.Claude; c != nil {
+		t.Agent = rex.AppClaude
+		t.Status = c.State
+		t.Title = c.Msg
+		if !c.UpdatedAt.IsZero() {
+			t.StatusMS = c.UpdatedAt.UnixMilli()
+		}
+	}
+	return t
+}
+
+// loadHC は hc ls を読んで木を返す。hc ls が失敗したらエラーを返す
+func (l *Loader) loadHC(ctx context.Context, opt Options) (Snapshot, error) {
 	if l.HC == nil {
 		return Snapshot{}, fmt.Errorf("hc が設定されていない")
 	}
@@ -113,7 +255,7 @@ func (l *Loader) Load(ctx context.Context, opt Options) (Snapshot, error) {
 		}
 	}
 
-	var snap Snapshot
+	snap := Snapshot{OrgsOK: true}
 	snap.Orgs = commanderOrgs(live)
 
 	byAddr := map[string]hc.Terminal{}
@@ -358,6 +500,18 @@ func (l *Loader) underOrg(cwd, org string) bool {
 	base := strings.ToLower(filepath.Clean(filepath.Join(l.Src, org)))
 	c := strings.ToLower(filepath.Clean(cwd))
 	return c == base || strings.HasPrefix(c, base+string(filepath.Separator))
+}
+
+// ScreenOf は行 t の画面の末尾 n 行を返す。Rex のタブは rex capture、hc の terminal は hc read で読む
+func (l *Loader) ScreenOf(ctx context.Context, t hc.Terminal, n int) ([]string, error) {
+	if t.Rex != nil {
+		text, err := l.Rex.Capture(ctx, t.Rex.Session, t.Rex.Block)
+		if err != nil {
+			return nil, err
+		}
+		return TailLines(text, n), nil
+	}
+	return l.Screen(ctx, t.Address, n)
 }
 
 // Screen は terminal の画面の末尾 n 行を返す（hc read）。空行と制御文字は落とす

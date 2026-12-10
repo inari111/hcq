@@ -47,17 +47,17 @@ const paneHelp = `キュー（回答のキーはキューの区画でだけ効�
   l          リンクを開く
   d          届いていない回答を送り直す
 
-エージェント（hc の terminal を親子の木で。10 秒ごとに読み直す）
-  t          選んだ terminal に入る（hc attach。ctrl+\ で hcq に戻る）
-  o          選んだ terminal を herdr の新しいタブで開く（同じ名前のタブがあればそこへ移る。ctrl+\ で抜けるとタブも閉じる）
+エージェント（hc の terminal と、Rex で動く org のタブを親子の木で。10 秒ごとに読み直す）
+  t          選んだ terminal に入る（hc attach。ctrl+\ で hcq に戻る）。Rex のタブでは、Rex.app で開く場所を出す
+  o          選んだ terminal を herdr の新しいタブで開く（同じ名前のタブがあればそこへ移る。ctrl+\ で抜けるとタブも閉じる）。Rex のタブでは t と同じ
   .          素のシェル（エージェントでない terminal）を出す / 隠す
   tab        終わった terminal も出す / 隠す（入れないが、詳細と画面の末尾は読める）
-  y          hc attach のコマンドをクリップボードへ
+  y          hc attach のコマンドをクリップボードへ。Rex のタブでは、画面を読む rex capture のコマンド
 
 進行中
   x          依頼を閉じる（もう一度 x で確定。司令塔に知らせる）
   d          閉じたことを知らせられなかった依頼を送り直す
-  y          子への hc attach のコマンドをクリップボードへ
+  y          子への hc attach のコマンドをクリップボードへ。Rex で動く org の子では、画面を読む rex capture のコマンド
 
 プラン（hcq tui --plans で開いたときだけ出る区画）
   o          md を macOS の既定のアプリで開く

@@ -125,6 +125,13 @@ func (m Model) updateRequests(key string) (tea.Model, tea.Cmd) {
 			m.status = "この依頼には子がいない"
 			return m, nil
 		}
+		if p := c.Rex; p != nil {
+			// Rex で動く org の子は、hcq から開かない。画面を読むコマンドを写し、開く場所を出す
+			text, where := p.Capture, p.Where()
+			return m, m.run(func() (string, error) {
+				return "「" + text + "」をコピーした（Rex のペインに貼ると、子の画面を読める。開くのは Rex.app で、" + where + "）", clipboard(text)
+			})
+		}
 		text := "hc attach " + c.Label()
 		return m, m.run(func() (string, error) {
 			return "「" + text + "」をコピーした（ターミナルのタブか分割に貼って開く。ctrl+\\ で戻れる）", clipboard(text)
@@ -140,7 +147,7 @@ func deliveryError(r request.Request) string {
 	return r.Delivery.Error
 }
 
-// attachTarget は hc attach する子を選ぶ。生きている子の最初、いなければ最初の子
+// attachTarget は y で写す子を選ぶ。生きている子の最初、いなければ最初の子
 func attachTarget(cs []hc.Terminal) (hc.Terminal, bool) {
 	for _, c := range cs {
 		if c.Live() {
@@ -196,8 +203,8 @@ func ago(t, now time.Time) string {
 // childSummary は依頼の子を 1 行にまとめる
 func (m Model) childSummary(r overview.RequestView) string {
 	switch {
-	case len(r.Children) == 0 && m.board.HCError != "":
-		return "子 （hc から読めない）"
+	case len(r.Children) == 0 && r.ChildrenError != "":
+		return "子 （" + r.ChildrenSource() + " から読めない）"
 	case len(r.Children) == 0:
 		return "子なし"
 	}
@@ -261,27 +268,46 @@ func (m Model) requestRows(w int) (entries [][]string, sel int) {
 	}
 	if n := len(m.board.Unlinked); n > 0 {
 		var names []string
+		onRex := false
 		for _, c := range m.board.Unlinked {
 			name := c.Label()
 			if v := c.Labels[request.LabelKey]; v != "" {
 				name += "（hcq.req=" + v + " の依頼が無い）"
 			}
+			onRex = onRex || c.Rex != nil
 			names = append(names, name)
 		}
-		entries = append(entries, []string{stWarn.Render(truncate(fmt.Sprintf(" 依頼に紐づかない子 %d: %s", n, strings.Join(names, ", ")), w))})
+		line := fmt.Sprintf(" 依頼に紐づかない子 %d: %s", n, strings.Join(names, ", "))
+		if onRex {
+			line += "（Rex の子は hcq req child で紐づける）"
+		}
+		entries = append(entries, []string{stWarn.Render(truncate(line, w))})
 	}
 	return entries, sel
 }
 
 func (m Model) requestsEmpty() string {
 	if !m.boardOK {
+		switch fromHC, fromRex := m.scopeSources(); {
+		case fromHC && fromRex:
+			return "読み込み中…（hc と Rex に子の状態を聞いている）"
+		case fromRex:
+			return "読み込み中…（Rex に子の状態を聞いている）"
+		}
 		return "読み込み中…（hc に子の状態を聞いている）"
 	}
 	if m.boardErr != "" {
 		return m.boardErr
 	}
-	if m.board.HCError != "" && len(m.board.Unlinked) == 0 {
-		return "進行中の依頼は無い（hc から読めない）"
+	var from []string
+	if m.board.HCError != "" {
+		from = append(from, "hc")
+	}
+	if m.board.RexError != "" {
+		from = append(from, "Rex")
+	}
+	if len(from) > 0 && len(m.board.Unlinked) == 0 {
+		return "進行中の依頼は無い（" + strings.Join(from, "・") + " から読めない）"
 	}
 	return "進行中の依頼は無い"
 }
@@ -318,10 +344,13 @@ func (m Model) requestDetail(w, h int) string {
 	add("")
 	add(stBold.Render("子"))
 	switch {
-	case len(r.Children) == 0 && m.board.HCError != "":
-		add("  " + stMuted.Render("（hc から読めない: "+m.board.HCError+"）"))
+	case len(r.Children) == 0 && r.ChildrenError != "":
+		add("  " + stMuted.Render("（"+r.ChildrenError+"）"))
 	case len(r.Children) == 0:
 		add("  " + stMuted.Render("なし"))
+	case r.ChildrenFrom == overview.ChildrenFromRex:
+		// hcq から開かないので、開く場所をいつも出す（子の名前がタブの名前）
+		add("  " + stMuted.Render("（Rex のセッション "+r.Org+" のタブ。開くのは Rex.app で）"))
 	}
 	for _, c := range r.Children {
 		s := "  " + c.Label() + "  " + childState(c)
@@ -356,7 +385,10 @@ func (m Model) requestDetail(w, h int) string {
 	if r.Undelivered() {
 		keys = append(keys, "d 送り直す")
 	}
-	if len(r.Children) > 0 {
+	switch {
+	case len(r.Children) > 0 && r.ChildrenFrom == overview.ChildrenFromRex:
+		keys = append(keys, "y 子の画面を読む rex capture をコピー")
+	case len(r.Children) > 0:
 		keys = append(keys, "y 子への hc attach をコピー")
 	}
 	if len(keys) > 0 {
