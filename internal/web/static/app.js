@@ -280,7 +280,7 @@ function renderItemDetail() {
     if (state.commentMode || state.drafts[dk]) {
       const placeholders = {
         reject: "差し戻す理由（⌘+Enter で送る、Esc で閉じる）",
-        reply: "AI に返すコメント（項目は開いたまま。⌘+Enter で送る、Esc で閉じる）",
+        reply: "AI に返すコメント（項目は開いたまま。⌘+Enter か「AI に返す」ボタンで送る、Esc で閉じる）",
       };
       const ta = el("textarea", { id: "comment", placeholder: placeholders[state.commentMode] || "コメント（次の回答に付く。Esc で閉じる）" });
       ta.value = state.drafts[dk] || "";
@@ -289,6 +289,9 @@ function renderItemDetail() {
       d.append(ta);
       if (state.commentMode) setTimeout(() => ta.focus(), 0);
     }
+    // Vimium などの拡張は m をページより先に取るので、m が届かなくても AI に返せるようにボタンを置く。
+    // コメント欄の後ろに置き、コメント欄から Tab で移って Enter で押せるようにする
+    d.append(el("p", { class: "buttons" }, el("button", { type: "button", onclick: () => startReply(it) }, "AI に返す")));
   }
 }
 
@@ -333,6 +336,12 @@ async function answer(action, choice) {
     toast(e.message);
     if (e.status === 409) loadList(); // 回答済みか、AI が直した。loadList が詳細も読み直す
   }
+}
+
+// startReply は m と「AI に返す」ボタンの動き。下書きがあればすぐ AI に返し、無ければ AI に返すコメント欄を開く
+function startReply(it) {
+  if ((state.drafts[keyOf(it)] || "").trim()) reply();
+  else { state.commentMode = "reply"; renderDetail(); }
 }
 
 // reply は下書きのコメントを AI に返す。項目は一覧に残り、AI の番になる
@@ -420,8 +429,7 @@ async function onItemKey(ev, it) {
   } else if (k === "c" && it.status === "open") { ev.preventDefault(); state.commentMode = "draft"; renderDetail(); }
   else if (k === "m" && it.status === "open") {
     ev.preventDefault();
-    if ((state.drafts[keyOf(it)] || "").trim()) reply();
-    else { state.commentMode = "reply"; renderDetail(); }
+    startReply(it);
   }
   else if (k === "s" && it.status === "open") {
     if (await post(`${itemPath(it)}/snooze`, { minutes: 60 })) { toast("1 時間後回しにした"); itemChanged(); }
