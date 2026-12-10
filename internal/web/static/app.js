@@ -7,7 +7,7 @@ const state = { org: params.get("org") || "", orgs: [], items: [], sel: null, sh
 // view: 表示中の一覧（queue / requests / plans）。進行中とプランの状態は view ごとに持つ
 const VIEWS = [["queue", "キュー"], ["requests", "進行中"], ["plans", "プラン"], ["board", "ボード"]];
 state.view = VIEWS.some(([v]) => v === params.get("view")) ? params.get("view") : "queue";
-state.req = { list: [], unlinked: [], hcError: "", enabled: true, sel: null, all: false, loaded: false, timelineOpen: new Set() };
+state.req = { list: [], unlinked: [], hcError: "", rexError: "", enabled: true, sel: null, all: false, loaded: false, timelineOpen: new Set() };
 state.plan = { list: [], sel: null, all: false, loaded: false };
 // board: sel は選んだカードの key。open は詳細を開いているか。item は、依頼のカードの詳細の中で開いた項目（"org/id"）
 state.board = { cards: [], hidden: 0, childErrors: {}, sel: null, open: false, item: null, foldOpen: false, loaded: false };
@@ -477,7 +477,7 @@ function renderViews() {
   $("#show-all-label").textContent = labels[state.view];
   $("#show-all").checked = state.view === "queue" ? state.showAll : state.view === "requests" ? state.req.all : state.view === "board" ? state.board.foldOpen : state.plan.all;
   if (state.view === "queue") $("#count").textContent = state.queueCount || "";
-  else if (state.view === "requests") $("#count").textContent = state.req.hcError ? "子の状態: hc から読めない" : "";
+  else if (state.view === "requests") $("#count").textContent = childErrorSources().length ? `子の状態: ${childErrorSources().join("・")} から読めない` : "";
   else if (state.view === "board") $("#count").textContent = childErrorNote();
   else $("#count").textContent = "";
 }
@@ -516,7 +516,7 @@ async function loadRequests() {
   try {
     const data = await api(`/api/requests?${scopeQuery(state.req.all)}`);
     if (org !== state.org) return;
-    Object.assign(state.req, { list: data.requests, unlinked: data.unlinked, hcError: data.hc_error || "", enabled: data.enabled, loaded: true });
+    Object.assign(state.req, { list: data.requests, unlinked: data.unlinked, hcError: data.hc_error || "", rexError: data.rex_error || "", enabled: data.enabled, loaded: true });
     if (!selRequest()) state.req.sel = data.requests[0] ? reqKey(data.requests[0]) : null;
     renderViews();
     if (state.view === "requests") { renderList(); renderDetail(); }
@@ -534,6 +534,17 @@ function childState(c) {
   if (c.state !== "live") return c.state || "";
   return c.status || "live";
 }
+
+// childErrorSources は、子を読めなかった先（hc・Rex）。hc で動く org と Rex で動く org は別々に読むので、片方だけのこともある
+function childErrorSources() {
+  const out = [];
+  if (state.req.hcError) out.push("hc");
+  if (state.req.rexError) out.push("Rex");
+  return out;
+}
+
+// childSource は、依頼の子を読んだ先の名前（hc か Rex）
+const childSource = (r) => (r.children_from === "rex" ? "Rex" : "hc");
 
 function since(at) {
   const m = Math.floor((Date.now() - new Date(at).getTime()) / 60000);
@@ -555,8 +566,8 @@ function renderRequestList() {
   }
   for (const r of st.list) {
     const live = r.children.filter((c) => c.state === "live");
-    let kids = st.hcError ? "子: hc から読めない" : r.children.length === 0 ? "子なし" : r.children.map((c) => `${c.name || c.address} ${childState(c)}`).join(" · ");
-    if (!st.hcError && r.children.length && !live.length) kids += "（生きている子なし）";
+    let kids = r.children_error ? `子: ${childSource(r)} から読めない` : r.children.length === 0 ? "子なし" : r.children.map((c) => `${c.name || c.address} ${childState(c)}`).join(" · ");
+    if (!r.children_error && r.children.length && !live.length) kids += "（生きている子なし）";
     list.append(el("div", { class: `row${reqKey(r) === st.sel ? " sel" : ""}${r.state === "done" || r.state === "dropped" ? " done" : ""}`, onclick: () => { st.sel = reqKey(r); renderList(); renderDetail(); } },
       el("div", { class: "meta" },
         state.org ? null : el("span", { class: "org" }, r.org),
@@ -568,12 +579,13 @@ function renderRequestList() {
       el("div", { class: "sub" }, kids)));
   }
   if (st.unlinked.length) {
-    list.append(el("div", { class: "section-title" }, "依頼に紐づかない子（hcq.req のラベルが無いか、当たる依頼が無い）"));
+    list.append(el("div", { class: "section-title" }, "依頼に紐づかない子（hc の子は hcq.req のラベルが無いか当たる依頼が無い。Rex の子は hcq req child で紐づけていない）"));
     for (const c of st.unlinked) {
       const req = c.labels?.["hcq.req"];
       list.append(el("div", { class: "row static" },
-        el("div", { class: "meta" }, state.org ? null : el("span", { class: "org" }, c.labels?.org || ""), el("span", {}, childState(c)),
-          req ? el("span", { class: "tag warn" }, `hcq.req=${req} の依頼が無い`) : null),
+        el("div", { class: "meta" }, state.org ? null : el("span", { class: "org" }, c.rex?.session || c.labels?.org || ""), el("span", {}, childState(c)),
+          req ? el("span", { class: "tag warn" }, `hcq.req=${req} の依頼が無い`) : null,
+          c.rex ? el("span", { class: "tag warn" }, `hcq req child <依頼 id> --name ${c.name} で紐づける`) : null),
         el("div", { class: "title" }, c.name || c.address),
         c.title ? el("div", { class: "sub" }, c.title) : null));
     }
@@ -587,8 +599,9 @@ function bar(done, total) {
   return `[${"#".repeat(k)}${"-".repeat(n - k)}] ${done}/${total}`;
 }
 
-// r は出す依頼。ボードは、選んだカードの依頼を渡す
-function renderRequestDetail(r = selRequest(), hcError = state.req.hcError) {
+// r は出す依頼。ボードは、選んだカードの依頼を渡す。子を読めなかった理由は、依頼ごとの children_error を出す
+// （hc で動く org と Rex で動く org は別々に読むので、読めなかった側の org の依頼にだけ付く）
+function renderRequestDetail(r = selRequest()) {
   const d = $("#detail");
   d.replaceChildren();
   if (!r) { d.append(el("p", { class: "empty" }, state.req.list.length ? "依頼を選んでください" : "")); return; }
@@ -602,9 +615,12 @@ function renderRequestDetail(r = selRequest(), hcError = state.req.hcError) {
   else if (r.notice === "queued") d.append(el("p", { class: "kv" }, "閉じたことは、待ち受け（hcq wait）がこれから司令塔に知らせる"));
 
   d.append(el("h3", {}, "子"));
-  if (hcError) d.append(el("p", { class: "kv" }, `（hc から読めない: ${hcError}）`));
+  if (r.children_error) d.append(el("p", { class: "kv" }, `（${r.children_error}）`));
+  else if (!r.children.length && r.children_from === "rex") d.append(el("p", { class: "kv" }, `なし（Rex で動く org の子は、hcq req child ${r.id} --name <タブの名前> で紐づける）`));
   else if (!r.children.length) d.append(el("p", { class: "kv" }, "なし（子を起こすときに hc run --label hcq.req=" + r.id + " を付ける）"));
   else {
+    // Rex で動く org の子は、hcq から開かない。開く場所（Rex のセッションと、子の名前のタブ）を出す
+    if (r.children_from === "rex") d.append(el("p", { class: "kv" }, `Rex のセッション ${r.org} のタブ（開くのは Rex.app で）`));
     const ul = el("ul", { class: "children" });
     for (const c of r.children) ul.append(el("li", {}, `${c.name || c.address}  ${childState(c)}${c.title ? "  " + c.title : ""}${c.cwd ? "  " + c.cwd : ""}`));
     d.append(ul);
@@ -640,7 +656,7 @@ function renderRequestDetail(r = selRequest(), hcError = state.req.hcError) {
   const keys = [];
   if (r.state !== "done" && r.state !== "dropped") keys.push("x 閉じる（司令塔に知らせる）");
   if (r.delivery?.state === "undelivered") keys.push("d 送り直す");
-  if (r.children.some((c) => c.state === "live")) keys.push("y 子に入るコマンドをコピー");
+  if (r.children.some((c) => c.state === "live")) keys.push(r.children_from === "rex" ? "y 子の画面を読むコマンド（rex capture）をコピー" : "y 子に入るコマンドをコピー");
   if (keys.length) d.append(el("p", { class: "actions" }, keys.join(" · ")));
   if (r.timeline?.length) d.append(...renderTimeline(r));
 }
@@ -721,7 +737,9 @@ async function onProgressKey(ev, r = selRequest()) {
   } else if (k === "y") {
     const c = r.children.find((x) => x.state === "live");
     if (!c) { toast("生きている子が無い"); return; }
-    try { await navigator.clipboard.writeText(`hc attach ${c.name || c.address}`); toast(`コピーした: hc attach ${c.name || c.address}`); } catch (e) { toast(`コピーできない: ${e.message}`); }
+    // Rex で動く org の子は hcq から開かないので、画面を読む rex capture を写す（開くのは Rex.app で）
+    const text = c.rex ? c.rex.capture : `hc attach ${c.name || c.address}`;
+    try { await navigator.clipboard.writeText(text); toast(`コピーした: ${text}`); } catch (e) { toast(`コピーできない: ${e.message}`); }
   }
 }
 
@@ -1028,7 +1046,7 @@ function renderBoardDetail() {
   const it = boardItem();
   if (it && state.detail && keyOf(state.detail) === keyOf(it)) renderItemDetail();
   else if (it) d.replaceChildren(el("p", { class: "empty" }, "読み込み中…"));
-  else if (c.kind === "request") renderRequestDetail({ ...c.request, view: COLUMN_VIEWS[c.column], view_label: columnLabel(c.column) }, state.board.childErrors[c.org] || "");
+  else if (c.kind === "request") renderRequestDetail({ ...c.request, view: COLUMN_VIEWS[c.column], view_label: columnLabel(c.column) });
   else renderBoardOther(c);
   d.prepend(boardHead(c));
 }
@@ -1107,8 +1125,8 @@ loadList();
 loadRequests();
 loadPlans();
 loadBoard();
-// キューは 3 秒、プランは 30 秒ごとに読み直す。進行中とボードは、hc を呼ぶので 10 秒ごと。
-// 出していないほうは、タブの数字のためだけなので 30 秒ごとにする。2 つを 10 秒ごとに読むと、hc を 2 倍に呼ぶ
+// キューは 3 秒、プランは 30 秒ごとに読み直す。進行中とボードは、子を読むのに hc か rex を呼ぶので 10 秒ごと。
+// 出していないほうは、タブの数字のためだけなので 30 秒ごとにする。2 つを 10 秒ごとに読むと、hc や rex を 2 倍に呼ぶ
 setInterval(() => { if (!document.hidden) loadList(); }, 3000);
 let ticks = 0;
 setInterval(() => {
