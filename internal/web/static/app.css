@@ -48,6 +48,9 @@ textarea { width: 100%; min-height: 5.5rem; font: inherit; padding: .5rem; backg
 .evidence img, .evidence video { max-width: 100%; border: 1px solid var(--border); border-radius: 8px; margin: .3rem 0; }
 .evidence a { display: inline-block; margin: .2rem .6rem .2rem 0; }
 .answer { background: var(--ok-bg); color: var(--ok-fg); border-radius: 8px; padding: .5rem .8rem; }
+.buttons { margin: .6rem 0; }
+.buttons button { font: inherit; font-size: .85rem; padding: .2rem .9rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); color: var(--accent); cursor: pointer; }
+.buttons button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .thread { border-left: 3px solid var(--border); padding-left: .8rem; margin: .8rem 0; }
 .thread .who { color: var(--muted); font-size: .8rem; }
 .thread .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 .5rem; }
