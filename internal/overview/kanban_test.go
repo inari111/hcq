@@ -10,6 +10,7 @@ import (
 	"github.com/inari111/hcq/internal/hc"
 	"github.com/inari111/hcq/internal/queue"
 	"github.com/inari111/hcq/internal/request"
+	"github.com/inari111/hcq/internal/rex"
 )
 
 // boardNow は、ボードの表のテストの今の時刻
@@ -657,7 +658,8 @@ func TestKanbanUnwatchedPointsToRecipient(t *testing.T) {
 }
 
 // LoadKanban は、依頼の記録がある org ごとに依頼と子を読み、キューの項目と、待ち受けが動いていない org を足して、列を決める。
-// 項目の Turn と Notice は、本物の記録から Store.read が作ったものを使う
+// 項目の Turn と Notice は、本物の記録から Store.read が作ったものを使う。
+// 子は、Rex で動く org（acme）は Rex から、ほかの org（inari111）は hc から読む
 func TestLoadKanbanReadsEachOrg(t *testing.T) {
 	s, f, _ := newSource(t) // acme（キューと依頼の記録）、inari111（依頼の記録だけ）、blog（キューだけ）
 	now := at("12:00")
@@ -705,9 +707,23 @@ func TestLoadKanbanReadsEachOrg(t *testing.T) {
 	if _, err := requests("acme", now.Add(-time.Hour)).LinkItem(rA.ID, mine.ID); err != nil {
 		t.Fatal(err)
 	}
-	// acme: 子が blocked の依頼
+	// acme: 子が blocked の依頼。Rex で動く org の子は、依頼の記録の子の一覧（hcq req child）で紐づける。
+	// acme-old は、もう終わった子（Rex にタブが無い）
 	rB, err := requests("acme", now.Add(-30*time.Minute)).Add(request.AddInput{Title: "請求書 PDF の文字化け"})
 	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range [][2]string{{"acme-old", "block:old"}, {"acme-pdf", "block:pdf"}} {
+		if _, err := requests("acme", now.Add(-30*time.Minute)).LinkChild(rB.ID, c[0], c[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// acme: 3 時間更新が無いが、子が動いている依頼。子を読めないときに、動いている子が無いとみて要確認（依頼の 6）にしない
+	rC, err := requests("acme", now.Add(-3*time.Hour)).Add(request.AddInput{Title: "検索の索引の作り直し"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := requests("acme", now.Add(-3*time.Hour)).LinkChild(rC.ID, "acme-index", "block:idx"); err != nil {
 		t.Fatal(err)
 	}
 	// acme: 10 分前に回答したが、待ち受けがまだ知らせていない項目（Rex で動く org なので pending のまま）
@@ -735,11 +751,19 @@ func TestLoadKanbanReadsEachOrg(t *testing.T) {
 	// blog: キューだけの org の項目
 	b1 := add(store("blog"), now.Add(-2*time.Hour), "fyi", "P3", "blog", "夜間バッチが 2 回続けて失敗した")
 	f.Terminals = []hc.Terminal{
-		{Address: "t1", Name: "acme-pdf", State: "live", Status: "blocked", Labels: map[string]string{"org": "acme", request.LabelKey: rB.ID}},
 		// hc get に失敗した子は、hc ls の結果のまま（ラベルが空）で紐づかない子に入る。org は、読んだ org から決める
 		{Address: "t2", Name: "inari111-forgot", State: "live", Status: "done", Labels: map[string]string{"org": "inari111"}},
 	}
 	f.GetErr = map[string]error{"t2": errors.New("hc get に失敗")}
+	// acme の Rex のセッション。司令塔は、紐づかない子に出ない。acme-forgot は、どの依頼にも紐づいていない子
+	pdfAt := now.Add(-5 * time.Minute)
+	rf := &rex.Fake{Sessions: []rex.FakeSession{{Name: "acme", Tabs: []rex.FakeTab{
+		rex.ClaudeTab("acme-commander", "block:c", "idle", now),
+		rex.ClaudeTab("acme-pdf", "block:pdf", "blocked", pdfAt),
+		rex.ClaudeTab("acme-index", "block:idx", "working", now.Add(-time.Minute)),
+		rex.ClaudeTab("acme-forgot", "block:f", "idle", now.Add(-time.Hour)),
+	}}}}
+	s.Rex = &rex.Reader{Client: rf}
 
 	got := func(k Kanban) []string {
 		var out []string
@@ -754,11 +778,13 @@ func TestLoadKanbanReadsEachOrg(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{
+		"check child acme/acme-forgot",
 		"check child inari111/inari111-forgot",
 		"check item acme/" + ans.ID,
 		"check org acme/acme",
 		"check request acme/" + rB.ID,
 		"check request inari111/" + rI.ID,
+		"working request acme/" + rC.ID,
 		"your-turn item blog/" + b1.ID,
 		"your-turn request acme/" + rA.ID,
 	}
@@ -768,8 +794,23 @@ func TestLoadKanbanReadsEachOrg(t *testing.T) {
 	if c, _ := cardOf(k, KindItem, "acme", ans.ID); c.Action != ActionResumeCommander {
 		t.Errorf("知らせる前のまま 10 分の回答: %+v", c)
 	}
-	if c, _ := cardOf(k, KindRequest, "acme", rB.ID); c.Action != ActionAnswerChild || len(c.Children) != 1 || c.Children[0].Name != "acme-pdf" {
+	// Rex の子も、ボードが読む 4 つ（名前・動いているか・状態・状態が変わった時刻）が埋まる。
+	// 終わった子は、状態と時刻が空（Rex には、終わった Claude Code の記録が残らない）で、止まった子に数えない
+	wantKids := []Child{{Name: "acme-old"}, {Name: "acme-pdf", Live: true, Status: "blocked", StatusAt: pdfAt}}
+	if c, _ := cardOf(k, KindRequest, "acme", rB.ID); c.Action != ActionAnswerChild || c.Reason != "子が止まっている（acme-pdf が blocked）" ||
+		!slices.EqualFunc(c.Children, wantKids, func(a, b Child) bool {
+			return a.Name == b.Name && a.Live == b.Live && a.Status == b.Status && a.StatusAt.Equal(b.StatusAt)
+		}) {
 		t.Errorf("子が blocked の依頼: %+v", c)
+	}
+	if c, _ := cardOf(k, KindChild, "acme", "acme-forgot"); c.Action != ActionCloseChild || len(c.Children) != 1 || c.Children[0].Status != "idle" {
+		t.Errorf("Rex で動く org の紐づかない子: %+v", c)
+	}
+
+	// Rex で動く org だけを出すときは、hc を呼ばない
+	f.Calls = nil
+	if _, err := s.LoadKanban(t.Context(), "acme"); err != nil || len(f.Calls) != 0 {
+		t.Errorf("acme: err = %v, hc の呼び出し = %v", err, f.Calls)
 	}
 
 	// org で絞る。キューだけの org と、依頼の記録だけの org も読める
@@ -786,20 +827,45 @@ func TestLoadKanbanReadsEachOrg(t *testing.T) {
 		}
 	}
 
-	// 子を読めないときは、読めなかった org を返し、その org では子で決まる列（6 と 8）を当てない
+	// 子を読めないときは、読めなかった org を返し、その org では子で決まる列（6 と 8）を当てない。
+	// hc で動く org と Rex で動く org は別々に読むので、片方が読めなくても、もう片方の org は子で列を決める
 	f.Err = errors.New("hc が無い")
 	k, err = s.LoadKanban(t.Context(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if k.ChildErrors["acme"] != "hc が無い" || k.ChildErrors["inari111"] != "hc が無い" || len(k.ChildErrors) != 2 {
-		t.Errorf("errors = %v", k.ChildErrors)
-	}
-	if c, _ := cardOf(k, KindRequest, "acme", rB.ID); c.Column != ColumnWorking {
-		t.Errorf("子を読めないときの、子が blocked の依頼: %+v", c)
+	if k.ChildErrors["inari111"] != "hc が無い" || len(k.ChildErrors) != 1 {
+		t.Errorf("hc が無い: errors = %v", k.ChildErrors)
 	}
 	if _, ok := cardOf(k, KindChild, "inari111", "inari111-forgot"); ok {
-		t.Errorf("子を読めないのに、紐づかない子のカードを出した")
+		t.Errorf("hc が無い: 子を読めないのに、紐づかない子のカードを出した")
+	}
+	if c, _ := cardOf(k, KindRequest, "acme", rB.ID); c.Column != ColumnCheck {
+		t.Errorf("hc が無い: Rex で動く org の、子が blocked の依頼: %+v", c)
+	}
+	f.Err, rf.Err = nil, errors.New("rex が無い")
+	k, err = s.LoadKanban(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k.ChildErrors["acme"] != "rex が無い" || len(k.ChildErrors) != 1 {
+		t.Errorf("rex が無い: errors = %v", k.ChildErrors)
+	}
+	if c, _ := cardOf(k, KindRequest, "acme", rB.ID); c.Column != ColumnWorking {
+		t.Errorf("rex が無い: 子を読めないときの、子が blocked の依頼: %+v", c)
+	}
+	if c, _ := cardOf(k, KindRequest, "acme", rC.ID); c.Column != ColumnWorking {
+		t.Errorf("rex が無い: 子を読めないときの、3 時間更新の無い依頼: %+v", c)
+	}
+	if _, ok := cardOf(k, KindChild, "acme", "acme-forgot"); ok {
+		t.Errorf("rex が無い: 子を読めないのに、紐づかない子のカードを出した")
+	}
+	if _, ok := cardOf(k, KindChild, "inari111", "inari111-forgot"); !ok {
+		t.Errorf("rex が無い: hc で動く org の紐づかない子が消えた")
+	}
+	f.Err = errors.New("hc が無い")
+	if k, err = s.LoadKanban(t.Context(), ""); err != nil || len(k.ChildErrors) != 2 {
+		t.Errorf("両方とも無い: err = %v errors = %v", err, k.ChildErrors)
 	}
 
 	// キューも依頼の記録も無い org

@@ -99,7 +99,7 @@ code.path { overflow-wrap: anywhere; font-size: .85rem; }
 .timeline .dot.k-comment { border-color: var(--accent); background: var(--accent); }
 .timeline .dot.k-reply { border-color: var(--accent); }
 .timeline .dot.k-answer, .timeline .dot.s-working { border-color: var(--ok-fg); background: var(--ok-fg); }
-.timeline .dot.s-done { border-color: var(--p2); background: var(--p2); }
+.timeline .dot.s-done, .timeline .dot.s-idle { border-color: var(--p2); background: var(--p2); }
 .timeline .dot.s-blocked { border-color: var(--p1); background: var(--p1); }
 .timeline .dot.s-error, .timeline li.warn .dot { border-color: var(--ng-fg); background: var(--ng-fg); }
 .timeline .at { flex: none; color: var(--muted); font-size: .8rem; font-variant-numeric: tabular-nums; min-width: 3.2rem; }
@@ -142,7 +142,7 @@ main.board-view.board-open #detail { display: block; border-left: 1px solid var(
 .kids { display: flex; flex-wrap: wrap; gap: .1rem .8rem; color: var(--muted); font-size: .8rem; }
 .kid::before { content: ""; display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--muted); margin-right: .3rem; }
 .kid.s-working::before { background: var(--ok-fg); }
-.kid.s-done::before { background: var(--p2); }
+.kid.s-done::before, .kid.s-idle::before { background: var(--p2); }
 .kid.s-blocked::before { background: var(--p1); }
 .kid.s-error::before { background: var(--ng-fg); }
 .card progress { width: 6rem; height: .4rem; vertical-align: middle; accent-color: var(--accent); }

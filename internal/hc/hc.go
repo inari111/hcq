@@ -11,23 +11,34 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/inari111/hcq/internal/rex"
 )
 
-// Terminal は hc の terminal 1 つ。hc ls と hc get の両方から読む
+// terminal の state
+const (
+	StateLive     = "live"     // プログラムが動いている
+	StateFinished = "finished" // プログラムが終わった
+)
+
+// Terminal は hc の terminal 1 つ。hc ls と hc get の両方から読む。
+// 依頼の子とエージェントの区画の行にも使う。Rex で動く org の子とタブも、この形にして渡す（Rex に場所が入る）
 type Terminal struct {
-	Address  string            `json:"address"`
+	Address  string            `json:"address"` // Rex のタブでは block ID
 	Agent    string            `json:"agent,omitempty"`
 	Cwd      string            `json:"cwd,omitempty"`
-	Name     string            `json:"name,omitempty"`
+	Name     string            `json:"name,omitempty"` // Rex のタブでは、タブの名前（= Claude Code の --name）
 	Parent   string            `json:"parent,omitempty"`
-	State    string            `json:"state,omitempty"`  // live / finished
-	Status   string            `json:"status,omitempty"` // working / done / blocked など。プログラムが報告しないときは空
+	State    string            `json:"state,omitempty"`  // live / finished。Rex のタブでは、Claude Code が動いていれば live
+	Status   string            `json:"status,omitempty"` // working / done / blocked など。プログラムが報告しないときは空。Rex のタブでは working / done / idle / blocked
 	Template string            `json:"template,omitempty"`
 	Turn     int               `json:"turn,omitempty"`
 	Where    string            `json:"where,omitempty"`
 	Labels   map[string]string `json:"labels,omitempty"`    // hc get のときだけ入る
-	Title    string            `json:"title,omitempty"`     // hc get のときだけ入る。Claude Code が付ける端末の題
-	StatusMS int64             `json:"status_ms,omitempty"` // hc get のときだけ入る。status が変わった時刻（Unix ミリ秒）
+	Title    string            `json:"title,omitempty"`     // hc get のときだけ入る。Claude Code が付ける端末の題。Rex のタブでは、いましていることの文（program_status の msg）
+	StatusMS int64             `json:"status_ms,omitempty"` // hc get のときだけ入る。status が変わった時刻（Unix ミリ秒）。Rex のタブでは、Claude Code が最後に報告した時刻（updated_at）
+	// Rex は、Rex で動く org のタブのいる場所。hcq の画面は、hc attach の代わりに、Rex.app で開く場所としてこれを出す。hc の terminal では nil
+	Rex *rex.Place `json:"rex,omitempty"`
 }
 
 // StatusAt は status が変わった時刻。hc get で読んでいない・status が無いときはゼロ値
@@ -39,7 +50,15 @@ func (t Terminal) StatusAt() time.Time {
 }
 
 // Live は terminal のプログラムが動いているかを返す
-func (t Terminal) Live() bool { return t.State == "live" }
+func (t Terminal) Live() bool { return t.State == StateLive }
+
+// Org は terminal の org。Rex のタブでは Rex のセッションの名前、hc の terminal ではラベル org（hc get で読んだときだけ入る）
+func (t Terminal) Org() string {
+	if t.Rex != nil {
+		return t.Rex.Session
+	}
+	return t.Labels["org"]
+}
 
 // Label は表示に使う名前。name が無ければ address
 func (t Terminal) Label() string {

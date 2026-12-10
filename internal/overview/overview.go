@@ -1,8 +1,9 @@
 // Package overview は、TUI とブラウザが進行中の依頼とプランを出すための入口をまとめる。
-// キュー（queue）・依頼（request）・プラン（plan）・hc の読み取り（hc）をつなぐ
+// キュー（queue）・依頼（request）・プラン（plan）・hc の読み取り（hc）・Rex の読み取り（rex）をつなぐ
 package overview
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -14,13 +15,17 @@ import (
 	"github.com/inari111/hcq/internal/plan"
 	"github.com/inari111/hcq/internal/queue"
 	"github.com/inari111/hcq/internal/request"
+	"github.com/inari111/hcq/internal/rex"
 )
 
 // Source は進行中とプランの出どころ。main で作って tui.Run と web.ListenAndServe に渡す
 type Source struct {
 	Queues *queue.Registry
-	Plans  *plan.Scanner    // nil ならプランは出さない（--dir のとき）
-	HC     hc.Client        // 子の状態を読む。nil なら読まない（子の欄は「hc から読めない」）
+	Plans  *plan.Scanner // nil ならプランは出さない（--dir のとき）
+	HC     hc.Client     // hc で動く org の子の状態を読む。nil なら読まない（子の欄は「hc から読めない」）
+	// Rex は Rex で動く org（<Root>/<org>/rex がある org）の子の状態を読む。そうした org では hc を呼ばない。
+	// nil なら読まない（子の欄は「Rex から読めない」）。TUI では、エージェントの区画（Agents）と同じものを分け合う
+	Rex    *rex.Reader
 	Sender request.Sender   // 依頼を閉じたことを司令塔に知らせる（deliver.HC）
 	Now    func() time.Time // 「要確認」の判定に使う。nil なら time.Now
 	Agents *agents.Loader   // hc の terminal の木（TUI のエージェントの区画）。nil なら区画を出さない
@@ -28,6 +33,12 @@ type Source struct {
 
 // ErrNoHC は HC が設定されていないことを表す
 var ErrNoHC = errors.New("hc が設定されていない")
+
+// 子を読んだ先（RequestView.ChildrenFrom）
+const (
+	ChildrenFromHC  = "hc"  // hc で動く org。hc のラベル hcq.req で紐づいた子を hc から読む
+	ChildrenFromRex = "rex" // Rex で動く org。依頼の記録の子の一覧（hcq req child）の子を Rex から読む
+)
 
 func (s *Source) now() time.Time {
 	if s.Now != nil {
@@ -114,18 +125,33 @@ type RequestView struct {
 	request.Request
 	View      string        `json:"view"`       // 表示上の状態（your-turn / stale / working など）
 	ViewLabel string        `json:"view_label"` // 画面に出す語（あなたの番 / 要確認 / 作業中 など）
-	Children  []hc.Terminal `json:"children"`   // 子（終わった子も含む。hc から読めないときは空）
-	Items     []queue.Item  `json:"linked_items"`
-	UserTurn  int           `json:"user_turn"`        // 紐づいた項目のうち、ユーザーの番のものの数
-	Timeline  []Event       `json:"timeline"`         // 出来事を新しい順に（Timeline）
-	Notice    string        `json:"notice,omitempty"` // 閉じた知らせについて画面に出す区分（request.Request.Notice）
+	Children  []hc.Terminal `json:"children"`   // 子（終わった子も含む。読めないときは空）
+	// ChildrenFrom は子を読んだ先（ChildrenFromHC か ChildrenFromRex）
+	ChildrenFrom string `json:"children_from"`
+	// ChildrenError は子を読めなかった理由（「hc から読めない: …」か「Rex から読めない: …」）。読めたら空。
+	// org ごとに決まるので、hc で動く org と Rex で動く org が混ざっても、読めなかった側の依頼にだけ付く
+	ChildrenError string       `json:"children_error,omitempty"`
+	Items         []queue.Item `json:"linked_items"`
+	UserTurn      int          `json:"user_turn"`        // 紐づいた項目のうち、ユーザーの番のものの数
+	Timeline      []Event      `json:"timeline"`         // 出来事を新しい順に（Timeline）
+	Notice        string       `json:"notice,omitempty"` // 閉じた知らせについて画面に出す区分（request.Request.Notice）
+}
+
+// ChildrenSource は子を読んだ先の、画面に出す名前（hc か Rex）
+func (v RequestView) ChildrenSource() string {
+	if v.ChildrenFrom == ChildrenFromRex {
+		return "Rex"
+	}
+	return "hc"
 }
 
 // Board は依頼の一覧と、どの依頼にも紐づかない子
 type Board struct {
 	Requests []RequestView `json:"requests"`
-	Unlinked []hc.Terminal `json:"unlinked"` // hc get で読んだものなので Labels["org"] が入る
-	HCError  string        `json:"hc_error,omitempty"`
+	// Unlinked はどの依頼にも紐づかない子。org は hc.Terminal.Org（hc の子は hc get で読んだ Labels["org"]、Rex の子は Rex.Session）
+	Unlinked []hc.Terminal `json:"unlinked"`
+	HCError  string        `json:"hc_error,omitempty"`  // hc で動く org の子を、hc から読めなかった理由（最初の 1 つ）
+	RexError string        `json:"rex_error,omitempty"` // Rex で動く org の子を、Rex から読めなかった理由（最初の 1 つ）
 }
 
 // Listed は既定の一覧（all が false）に出すかを返す。終わっていない依頼と、
@@ -134,9 +160,10 @@ type Board struct {
 func Listed(r request.Request, now time.Time) bool { return r.Active() || r.Stuck(now) }
 
 // LoadRequests は org の依頼を読み、子と紐づいた項目を添える。org が空なら requests がある全 org をまとめる。
-// all が false なら Listed のものだけ（done / dropped は、司令塔に知らせ終えていないものを除いて出さない）。hc から読めなくても、依頼の一覧は返す（HCError に理由）
+// all が false なら Listed のものだけ（done / dropped は、司令塔に知らせ終えていないものを除いて出さない）。
+// 子は、Rex で動く org は Rex から、ほかの org は hc から読む。読めなくても、依頼の一覧は返す（ChildrenError と HCError・RexError に理由）
 //
-// hc を呼ぶので、TUI では 10 秒ごとなど、キューの読み直しとは別に呼ぶ
+// hc と rex を呼ぶので、TUI では 10 秒ごとなど、キューの読み直しとは別に呼ぶ
 func (s *Source) LoadRequests(ctx context.Context, org string, all bool) (Board, error) {
 	b := Board{Requests: []RequestView{}, Unlinked: []hc.Terminal{}}
 	orgs := []string{org}
@@ -146,6 +173,13 @@ func (s *Source) LoadRequests(ctx context.Context, org string, all bool) (Board,
 			return b, err
 		}
 	}
+	type orgRequests struct {
+		org  string
+		st   *request.Store
+		reqs []request.Request
+	}
+	var list []orgRequests
+	var rexOrgs []string
 	for _, o := range orgs {
 		st, err := s.Requests(o)
 		if err != nil {
@@ -155,22 +189,49 @@ func (s *Source) LoadRequests(ctx context.Context, org string, all bool) (Board,
 		if err != nil {
 			return b, err
 		}
+		list = append(list, orgRequests{o, st, reqs})
+		if st.Rex {
+			rexOrgs = append(rexOrgs, o)
+		}
+	}
+	// Rex で動く org のセッションは、まとめて読む（rex ls は全部で 1 回）
+	sessions := map[string]rex.SessionState{}
+	if len(rexOrgs) > 0 {
+		for _, ss := range s.Rex.Sessions(ctx, rexOrgs) {
+			sessions[ss.Name] = ss
+		}
+	}
+	for _, l := range list {
+		o, st, reqs := l.org, l.st, l.reqs
+		// 紐づかない子は、済んだ依頼とも比べて決める。絞った後の依頼を渡すと、済んだ依頼の子が紐づかない子に出る
 		var ch request.Children
-		if s.HC == nil {
+		from := ChildrenFromHC
+		switch {
+		case st.Rex:
+			from = ChildrenFromRex
+			ch = request.LoadRexChildren(o, sessions[o], reqs)
+		case s.HC == nil:
 			ch = request.Children{ByRequest: map[string][]hc.Terminal{}, Err: ErrNoHC}
-		} else {
-			// 紐づかない子は、済んだ依頼の id とも比べて決める。絞った後の依頼を渡すと、済んだ依頼の子が紐づかない子に出る
+		default:
 			ch = request.LoadChildren(ctx, s.HC, o, reqs)
 		}
 		if !all {
 			reqs = slices.DeleteFunc(reqs, func(r request.Request) bool { return !Listed(r, s.now()) })
 		}
-		if ch.Err != nil && b.HCError == "" {
-			b.HCError = ch.Err.Error()
+		childErr := ""
+		if ch.Err != nil {
+			if from == ChildrenFromRex {
+				b.RexError = cmp.Or(b.RexError, ch.Err.Error())
+				childErr = "Rex から読めない: " + ch.Err.Error()
+			} else {
+				b.HCError = cmp.Or(b.HCError, ch.Err.Error())
+				childErr = "hc から読めない: " + ch.Err.Error()
+			}
 		}
 		b.Unlinked = append(b.Unlinked, ch.Unlinked...)
 		for _, r := range reqs {
-			v := RequestView{Request: r, Children: ch.ByRequest[r.ID], Items: s.LinkedItems(o, r), Notice: r.Notice(st.Rex)}
+			v := RequestView{Request: r, Children: ch.ByRequest[r.ID], ChildrenFrom: from, ChildrenError: childErr,
+				Items: s.LinkedItems(o, r), Notice: r.Notice(st.Rex)}
 			if v.Children == nil {
 				v.Children = []hc.Terminal{}
 			}

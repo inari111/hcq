@@ -47,12 +47,22 @@ type Request struct {
 	State   string `json:"state"`
 	Plan    string `json:"plan,omitempty"` // プランの md の絶対パス
 	// Items は紐づいたキューの項目の id（hcq req link）。item.json には書かない
-	Items     []string  `json:"items,omitempty"`
-	Notes     []Note    `json:"notes,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Items []string `json:"items,omitempty"`
+	// LinkedChildren は紐づけた子（hcq req child）。Rex で動く org の worker だけ。hc で動く org の子は、hc のラベル hcq.req で紐づく。
+	// 欄の名前を children にしないのは、画面に出す依頼（overview.RequestView）の children（Rex や hc から読んだ子）に隠れるため
+	LinkedChildren []LinkedChild `json:"linked_children,omitempty"`
+	Notes          []Note        `json:"notes,omitempty"`
+	CreatedAt      time.Time     `json:"created_at"`
+	UpdatedAt      time.Time     `json:"updated_at"`
 	// Delivery はユーザーが閉じたこと（Close）を司令塔に知らせた結果。閉じていなければ nil
 	Delivery *Delivery `json:"delivery,omitempty"`
+}
+
+// LinkedChild は依頼に紐づけた子 1 つ（hcq req child）。Rex のタブ 1 つに当たる
+type LinkedChild struct {
+	Name      string    `json:"name"`       // タブの名前（<org>-<作業>。Claude Code の --name と同じ）
+	Block     string    `json:"block"`      // Rex の block ID（block:<uuid>）。子を見分けるのはこれ
+	StartedAt time.Time `json:"started_at"` // 起動した時刻（hcq req child を呼んだ時刻。agent-run --req は起動の直後に呼ぶ）
 }
 
 // Active は done / dropped でないかを返す

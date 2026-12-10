@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/inari111/hcq/internal/deliver"
 	"github.com/inari111/hcq/internal/hc"
 )
 
@@ -173,6 +176,23 @@ func TestAgentOnlyOrgKeptUntilAgentsLoaded(t *testing.T) {
 	m = step(t, m, m.loadAgents()())
 	if m.org != "review" || !slices.Contains(m.orgs, "review") {
 		t.Errorf("エージェントを読んだ後: org %q orgs %v", m.org, m.orgs)
+	}
+}
+
+func TestOrgKeptWhenAgentsFailBeforeList(t *testing.T) {
+	// 起動の直後に、エージェントの読み取りの失敗（hc が無いなど）がキューの一覧より先に届いても、表示中の org を all に戻さない。
+	// キューの一覧を一度も読めていない間は、その org にキューがあるかが分からないため
+	d := dashSetup(t, 120, 40)
+	d.fake().Err = errors.New("hc が見つからない")
+	m := New(&deliver.Service{Queues: d.reg, Sender: &fakeSender{}}, "acme").WithSource(d.src).WithLayout(LayoutAuto)
+	m = step(t, m, tea.WindowSizeMsg{Width: 120, Height: 40})
+	m = step(t, m, m.loadAgents()())
+	if m.org != "acme" {
+		t.Fatalf("キューの一覧より先にエージェントの失敗が届いて、all に戻った: %q（%s）", m.org, m.status)
+	}
+	m = step(t, m, m.loadList()())
+	if m.org != "acme" || !slices.Contains(m.orgs, "acme") {
+		t.Fatalf("キューの一覧を読んだ後: org %q orgs %v（%s）", m.org, m.orgs, m.status)
 	}
 }
 

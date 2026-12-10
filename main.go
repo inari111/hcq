@@ -44,6 +44,7 @@ org の指定: --org、なければ環境変数 HCQ_ORG。tui / serve 以外は 
   --dir か環境変数 HCQ_DIR を指定すると、そのディレクトリ 1 つだけを扱う（org の指定は要らない）
 回答の届け方: <HCQ_ROOT>/<org>/rex（空のファイル）がある org は Rex で動く org。回答・コメント・依頼を閉じたことを hc send で送らず、司令塔の側の hcq wait が知らせる
   それ以外の org は、今までどおり hc send で送る
+子の読み方: Rex で動く org の子（worker）の一覧と状態は、hc ではなく Rex から読む。依頼への紐づけは hcq req child（hcq req -h）
 `
 
 func main() {
