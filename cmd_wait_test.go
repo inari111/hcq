@@ -17,6 +17,7 @@ import (
 
 	"github.com/inari111/hcq/internal/hc"
 	"github.com/inari111/hcq/internal/queue"
+	"github.com/inari111/hcq/internal/rex"
 )
 
 // テストのバイナリを、hcq そのものや、待ち受けの親の代役として起動し直すための環境変数
@@ -42,6 +43,8 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Hour)
 		os.Exit(0)
 	}
+	// テストでは本物の rex を呼ばない。この画面の REX_SERVER は、普段使っている Rex のサーバーを指しているため
+	rexClient = &rex.Fake{}
 	os.Exit(m.Run())
 }
 

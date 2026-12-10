@@ -1,12 +1,18 @@
 package main
 
 import (
+	"time"
+
 	"github.com/inari111/hcq/internal/agents"
 	"github.com/inari111/hcq/internal/deliver"
 	"github.com/inari111/hcq/internal/overview"
 	"github.com/inari111/hcq/internal/plan"
 	"github.com/inari111/hcq/internal/queue"
+	"github.com/inari111/hcq/internal/rex"
 )
+
+// rexShare は、Rex から読んだセッションを使い回す時間。続けて読むときは、1 回の読み取りを分け合う
+const rexShare = 3 * time.Second
 
 // checkViewOrg は tui / serve の --org を確かめる。空（all）は通す。
 // キューか requests のどちらかがあればよい。どちらも無ければ、今までどおりキューが無いエラーにする
@@ -22,9 +28,11 @@ func checkViewOrg(reg *queue.Registry, org string) error {
 }
 
 // viewSource は tui / serve に渡す、進行中とプランの出どころを作る。
-// --dir のときはプランを出さない（依頼は Source.Requests がエラーを返す）
+// --dir のときはプランを出さない（依頼は Source.Requests がエラーを返す）。
+// Rex で動く org の子は、rex.Reader から読む
 func viewSource(reg *queue.Registry) (*overview.Source, error) {
-	src := &overview.Source{Queues: reg, HC: hcClient, Sender: deliver.HC{}, Agents: &agents.Loader{HC: hcClient}}
+	rx := &rex.Reader{Client: rexClient, TTL: rexShare}
+	src := &overview.Source{Queues: reg, HC: hcClient, Rex: rx, Sender: deliver.HC{}, Agents: &agents.Loader{HC: hcClient}}
 	if reg.Dir == "" {
 		dir, err := srcDir()
 		if err != nil {

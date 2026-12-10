@@ -547,7 +547,8 @@ func priorityRank(p string) int {
 
 // LoadKanban は、ボードに出すものを読んで、列を決める。org が空なら、一覧に載る全 org をまとめる。
 // 依頼は閉じたものも、項目は回答済み・閉じたものも読む。完了の列に出すものと、閉じた依頼に紐づいた項目を見分けるため。
-// 子は、依頼の記録がある org ごとに読む。読めなかった org は ChildErrors に入れ、ほかの org とカードは返す
+// 子は、依頼の記録がある org ごとに読む（Rex で動く org は Rex から、ほかの org は hc から）。
+// 読めなかった org は ChildErrors に入れ、ほかの org とカードは返す
 func (s *Source) LoadKanban(ctx context.Context, org string) (Kanban, error) {
 	orgs := []string{org}
 	if org == "" {
@@ -567,8 +568,9 @@ func (s *Source) LoadKanban(ctx context.Context, org string) (Kanban, error) {
 			for _, t := range b.Unlinked {
 				in.Unlinked = append(in.Unlinked, UnlinkedChild{Org: o, Terminal: t})
 			}
-			if b.HCError != "" {
-				in.ChildErrors[o] = b.HCError
+			// 1 つの org の子は、hc か Rex の片方からだけ読むので、理由はどちらか 1 つにだけ入る
+			if e := cmp.Or(b.HCError, b.RexError); e != "" {
+				in.ChildErrors[o] = e
 			}
 		}
 		// キューの無い org（依頼の記録だけ）では空。org がどちらも無ければ ErrNoQueue
