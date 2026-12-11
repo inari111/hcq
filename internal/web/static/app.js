@@ -721,6 +721,15 @@ function openItem(it) {
   setView("queue");
 }
 
+// closeRequest は、ユーザーが依頼を閉じる（進行中とボードの x、ボードの「完了」ボタン、完了の列へのドラッグ）。
+// 閉じたことは司令塔に知らせ、画面からは開き直せないので、確かめてから送る
+async function closeRequest(r) {
+  if (!confirm(`依頼「${r.title}」を閉じて、司令塔（${r.org}）に知らせますか`)) return;
+  const res = await post(`/api/orgs/${encodeURIComponent(r.org)}/requests/${encodeURIComponent(r.id)}/close`);
+  if (res) toast(res.delivery?.state === "undelivered" ? `閉じた（未配達: ${res.delivery.error}。d で送り直す）` : res.delivery?.state === "pending" ? "閉じた（司令塔には、待ち受けが知らせる）" : "閉じて、司令塔に知らせた");
+  requestChanged();
+}
+
 // r は、キーを効かせる依頼。ボードは、選んだカードの依頼を渡す
 async function onProgressKey(ev, r = selRequest()) {
   const k = ev.key;
@@ -734,10 +743,7 @@ async function onProgressKey(ev, r = selRequest()) {
   if (!r) return;
   const path = `/api/orgs/${encodeURIComponent(r.org)}/requests/${encodeURIComponent(r.id)}`;
   if (k === "x" && r.state !== "done" && r.state !== "dropped") {
-    if (!confirm(`依頼「${r.title}」を閉じて、司令塔（${r.org}）に知らせますか`)) return;
-    const res = await post(`${path}/close`);
-    if (res) toast(res.delivery?.state === "undelivered" ? `閉じた（未配達: ${res.delivery.error}。d で送り直す）` : res.delivery?.state === "pending" ? "閉じた（司令塔には、待ち受けが知らせる）" : "閉じて、司令塔に知らせた");
-    requestChanged();
+    await closeRequest(r);
   } else if (k === "d" && r.delivery?.state === "undelivered") {
     const res = await post(`${path}/redeliver`);
     if (res) toast(res.delivery?.state === "delivered" ? "送り直した" : res.delivery?.state === "pending" ? REQUEUED : `まだ届かない: ${res.delivery.error}`);
@@ -1000,10 +1006,52 @@ function childErrorNote() {
   return orgs.length ? `子の状態を読めない: ${orgs.join(", ")}（止まった子は要確認に出ない）` : "";
 }
 
+// closable は、カードを完了にできるか。完了にできるのは、終わっていない依頼のカードだけ。
+// 項目は種類ごとの回答で終わり、子と待ち受けが動いていない org のカードには、閉じる操作が無い
+const closable = (c) => c?.kind === "request" && c.request != null && !["done", "dropped"].includes(c.request.state);
+
+// ドラッグ中は、state.board.drag に動かしているカードの key を入れる。
+// そのあいだは描き直さず、stale に印を付けて、ドラッグが終わってから描き直す。描き直すとドラッグ元のカードが消え、ドラッグが途切れるため
+function dragCard() {
+  const c = state.board.cards.find((x) => x.key === state.board.drag);
+  return closable(c) ? c : null;
+}
+
+function endDrag() {
+  const st = state.board;
+  if (!st.drag) return;
+  st.drag = null;
+  $("#list .board")?.classList.remove("dragging");
+  $("#list .card.dragging")?.classList.remove("dragging");
+  $("#list .col-done")?.classList.remove("drop");
+  if (st.stale) { st.stale = false; renderList(); }
+}
+
+// doneDropZone は、完了の列で、依頼のカードを落とすと閉じるようにする
+function doneDropZone(box) {
+  box.addEventListener("dragover", (ev) => {
+    if (!dragCard()) return;
+    ev.preventDefault(); // 落とせることにする
+    ev.dataTransfer.dropEffect = "move";
+    box.classList.add("drop");
+  });
+  box.addEventListener("dragleave", (ev) => {
+    if (!box.contains(ev.relatedTarget)) box.classList.remove("drop");
+  });
+  box.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    const c = dragCard();
+    endDrag();
+    // ドロップを終えてから確かめる。drop の中で confirm を出すと、ドラッグの見た目が残ったままになるため
+    if (c) setTimeout(() => closeRequest(c.request), 0);
+  });
+}
+
 function renderBoard() {
   const list = $("#list");
-  list.replaceChildren();
   const st = state.board;
+  if (st.drag) { st.stale = true; return; }
+  list.replaceChildren();
   if (!st.loaded) { list.append(el("p", { class: "empty pad" }, "読み込み中…")); return; }
   const board = el("div", { class: "board" });
   for (const [col, label, sub] of COLUMNS) {
@@ -1012,6 +1060,10 @@ function renderBoard() {
     const folded = cs.filter((c) => c.folded);
     const box = el("section", { class: `col col-${col}`, "aria-label": label },
       el("div", { class: "col-head" }, el("div", {}, el("h2", {}, label), el("p", {}, sub)), el("span", { class: "n" }, String(shown.length))));
+    if (col === "done") {
+      doneDropZone(box);
+      box.append(el("p", { class: "drop-hint" }, "ここに落とすと、依頼を閉じて司令塔に知らせる"));
+    }
     for (const c of shown) box.append(cardEl(c));
     if (folded.length) {
       box.append(el("button", { type: "button", class: "fold", "aria-expanded": String(st.foldOpen), onclick: toggleFold }, `${st.foldOpen ? "▼" : "▶"} 後回しにしたもの ${folded.length} 件`));
@@ -1025,7 +1077,8 @@ function renderBoard() {
   list.querySelector(".card.sel")?.scrollIntoView({ block: "nearest" });
 }
 
-// cardEl はカード 1 枚。上の行に org・種類・時刻、題、理由、すること、待っている項目、動いている子、プランの進み具合
+// cardEl はカード 1 枚。上の行に org・種類・時刻、題、理由、すること、待っている項目、動いている子、プランの進み具合。
+// 終わっていない依頼のカードには、マウスを乗せると出る「完了」ボタンを付け、完了の列へドラッグできるようにする
 function cardEl(c) {
   const card = el("div", { class: `card${c.key === state.board.sel ? " sel" : ""}`, onclick: () => openCard(c.key) },
     el("div", { class: "meta" },
@@ -1044,6 +1097,24 @@ function cardEl(c) {
   if (kids.length) card.append(el("div", { class: "kids" }, ...kids.map((k) => el("span", { class: `kid s-${k.status || "none"}` }, `${k.name || "名前の無い子"} ${k.status || "状態の報告なし"}`))));
   const p = c.request?.plan_progress;
   if (p?.total) card.append(el("div", { class: "sub plan" }, `プラン ${p.done}/${p.total} `, el("progress", { max: String(p.total), value: String(p.done) })));
+  if (closable(c)) {
+    card.draggable = true;
+    card.addEventListener("dragstart", (ev) => {
+      state.board.drag = c.key;
+      ev.dataTransfer.effectAllowed = "move";
+      ev.dataTransfer.setData("text/plain", c.title); // Firefox は、データの無いドラッグを始めない
+      // 見た目は、dragstart を終えてから変える。dragstart の中で変えると、ドラッグの絵が薄いカードになるため
+      setTimeout(() => {
+        if (state.board.drag !== c.key) return; // すぐに落とした
+        card.classList.add("dragging");
+        $("#list .board")?.classList.add("dragging");
+      }, 0);
+    });
+    card.addEventListener("dragend", endDrag);
+    // カードを押すと詳細が開くので、ボタンの押下はカードに伝えない
+    card.append(el("button", { type: "button", class: "done-btn", title: "依頼を閉じて、司令塔に知らせる（x と同じ）", "aria-label": `依頼「${c.title}」を完了にする`,
+      onclick: (ev) => { ev.stopPropagation(); closeRequest(c.request); } }, "完了"));
+  }
   return card;
 }
 

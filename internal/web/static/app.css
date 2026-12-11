@@ -154,6 +154,20 @@ button.fold { font: inherit; font-size: .85rem; color: var(--muted); background:
 .board-head { border-bottom: 1px solid var(--border); margin-bottom: .8rem; padding-bottom: .3rem; }
 .board-head .nav { display: flex; justify-content: space-between; }
 .board-head p { margin: .3rem 0; }
+/* 依頼のカードの「完了」ボタン。マウスを乗せたときに出す。マウスの無い端末では、いつも出す。
+   ボードの Tab は後回しの開け閉めに使うが、チェックボックスからの Tab はボタンに移るので、フォーカスがあるときも出す。出さないと、見えないボタンにフォーカスが残る */
+.card { position: relative; }
+.card .done-btn { position: absolute; top: .35rem; right: .3rem; opacity: 0; font: inherit; font-size: .8rem; padding: 0 .7rem; cursor: pointer;
+  border: 1px solid var(--ok-fg); border-radius: 999px; background: var(--ok-bg); color: var(--ok-fg); }
+.card:hover .done-btn, .card:focus-within .done-btn { opacity: 1; }
+.card .done-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: none) { .card .done-btn { opacity: 1; } }
+/* 依頼のカードを完了の列へドラッグしているあいだ。完了の列を、いちばん長い列の下まで伸ばして、落とせる範囲を広げる */
+.card.dragging { opacity: .45; }
+.col .drop-hint { display: none; }
+.board.dragging .col-done { align-self: stretch; outline: 2px dashed var(--ok-fg); outline-offset: 6px; border-radius: 2px; }
+.board.dragging .col-done .drop-hint { display: block; color: var(--ok-fg); font-size: .85rem; margin: .6rem 0; }
+.col-done.drop { background: var(--ok-bg); }
 @media (max-width: 720px) {
   main.board-view { grid-template-rows: 1fr; }
   main.board-view.board-open { grid-template-columns: 1fr; grid-template-rows: 45% 1fr; }
