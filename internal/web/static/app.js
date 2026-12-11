@@ -198,7 +198,19 @@ function renderList() {
       el("div", { class: "title" }, it.title));
     list.append(row);
   }
-  list.querySelector(".row.sel")?.scrollIntoView({ block: "nearest" });
+  revealSel(list, ".row.sel", state.sel);
+}
+
+// revealSel は、一覧で選んでいる行を、見えるところまで動かす。動かすのは、表示・org・選んだもの・一覧の中身や幅を変える切り替え
+// （回答済みの表示、後回しの表示、ボードの詳細）が変わったときだけにする。
+// 一覧は一定の間隔で読み直して描き直すので、そのたびに動かすと、スクロールして下のほうの行（新しい項目は同じ優先度の中で下に並ぶ）を
+// 見ていても、選んでいる行のところへ戻される
+function revealSel(list, selector, key) {
+  const shown = [state.view, state.org, key, state.showAll, state.req.all, state.plan.all, state.board.foldOpen, state.board.open].join(" ");
+  const row = list.querySelector(selector);
+  if (!row || list.dataset.revealed === shown) return;
+  list.dataset.revealed = shown;
+  row.scrollIntoView({ block: "nearest" });
 }
 
 function renderDetail() {
@@ -646,7 +658,7 @@ function renderRequestList() {
         c.title ? el("div", { class: "sub" }, c.title) : null));
     }
   }
-  list.querySelector(".row.sel")?.scrollIntoView({ block: "nearest" });
+  revealSel(list, ".row.sel", st.sel);
 }
 
 function bar(done, total) {
@@ -842,7 +854,7 @@ function renderPlanList() {
       el("div", { class: "title" }, p.name),
       el("div", { class: "sub" }, sub)));
   }
-  list.querySelector(".row.sel")?.scrollIntoView({ block: "nearest" });
+  revealSel(list, ".row.sel", st.sel);
 }
 
 function renderPlanDetail() {
@@ -922,6 +934,8 @@ function layout() {
   const main = $("main");
   main.classList.toggle("board-view", state.view === "board");
   main.classList.toggle("board-open", state.view === "board" && state.board.open);
+  // 詳細を開く・閉じると一覧の幅が変わり、カードの高さも変わるので、選んだカードが一覧の外へずれることがある
+  if (state.view === "board") revealSel($("#list"), ".card.sel", state.board.sel);
 }
 
 // boardColumn は、列のカードのうち、j / k で動けるもの（畳んだ後回しは、開いているときだけ）
@@ -1122,7 +1136,7 @@ function renderBoard() {
     board.append(box);
   }
   list.append(board);
-  list.querySelector(".card.sel")?.scrollIntoView({ block: "nearest" });
+  revealSel(list, ".card.sel", st.sel);
 }
 
 // cardEl はカード 1 枚。上の行に org・種類・時刻、題、理由、すること、待っている項目、動いている子、プランの進み具合。
