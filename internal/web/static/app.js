@@ -211,6 +211,10 @@ function renderDetail() {
 // renderItemDetail は、項目の詳細（state.detail）を出す。キューの表示と、ボードで開いた項目で使う
 function renderItemDetail() {
   const d = $("#detail");
+  // 書いている途中のコメント欄は、同じ項目を描き直したあとも、フォーカスとカーソルの位置を戻す。
+  // 戻さないと、続けて打った文字が 1 文字のキー（a・1〜9・s など）として効き、回答が送られる
+  const old = document.activeElement?.id === "comment" ? document.activeElement : null;
+  const typing = old && { key: old.dataset.key, start: old.selectionStart, end: old.selectionEnd, scroll: old.scrollTop };
   d.replaceChildren();
   const it = state.detail;
   if (!it) { d.append(el("p", { class: "empty" }, "項目を選んでください")); return; }
@@ -276,23 +280,63 @@ function renderItemDetail() {
     if (it.negative_action) keys.push(`r ${it.negative_action}`);
     keys.push("m AI に返す", "c コメント", "s 後回し");
     d.append(el("p", { class: "actions" }, keys.join(" · ")));
+    // コメント欄は、キーを押さなくても書けるように最初から出す。フォーカスは当てない。
+    // 当てると、項目を開いた直後の j・k・a などが、キーではなく文字として欄に入るため
     const dk = keyOf(it);
-    if (state.commentMode || state.drafts[dk]) {
-      const placeholders = {
-        reject: "差し戻す理由（⌘+Enter で送る、Esc で閉じる）",
-        reply: "AI に返すコメント（項目は開いたまま。⌘+Enter か「AI に返す」ボタンで送る、Esc で閉じる）",
-      };
-      const ta = el("textarea", { id: "comment", placeholder: placeholders[state.commentMode] || "コメント（次の回答に付く。Esc で閉じる）" });
-      ta.value = state.drafts[dk] || "";
-      ta.addEventListener("input", () => { state.drafts[dk] = ta.value; });
-      ta.addEventListener("keydown", onCommentKey);
-      d.append(ta);
-      if (state.commentMode) setTimeout(() => ta.focus(), 0);
-    }
+    const ta = el("textarea", { id: "comment", "data-key": dk, placeholder: commentPlaceholder() });
+    ta.value = state.drafts[dk] || "";
+    ta.addEventListener("input", () => { state.drafts[dk] = ta.value; });
+    ta.addEventListener("keydown", onCommentKey);
+    ta.addEventListener("blur", onCommentBlur);
     // Vimium などの拡張は m をページより先に取るので、m が届かなくても AI に返せるようにボタンを置く。
     // コメント欄の後ろに置き、コメント欄から Tab で移って Enter で押せるようにする
-    d.append(el("p", { class: "buttons" }, el("button", { type: "button", onclick: () => startReply(it) }, "AI に返す")));
+    d.append(el("div", { class: "compose" }, ta,
+      el("p", { class: "buttons" }, el("button", { type: "button", onclick: () => startReply(it) }, "AI に返す"))));
+    if (typing?.key === dk) {
+      ta.focus({ preventScroll: true });
+      ta.setSelectionRange(typing.start, typing.end);
+      ta.scrollTop = typing.scroll;
+    }
   }
+}
+
+// commentPlaceholder は、コメント欄の薄字。commentMode（⌘+Enter で何をするか）ごとに変える
+function commentPlaceholder() {
+  if (state.commentMode === "reject") return "差し戻す理由（⌘+Enter で送る。Esc でキー操作に戻る）";
+  if (state.commentMode === "reply") return "AI に返すコメント（項目は開いたまま。⌘+Enter か「AI に返す」ボタンで送る。Esc でキー操作に戻る）";
+  return "コメント（次の回答に付く。回答せずに返すときは「AI に返す」。Esc でキー操作に戻る）";
+}
+
+// focusComment は、コメント欄にフォーカスを移す（c・r・m・「AI に返す」ボタン）。mode は ⌘+Enter で何をするか。
+// 詳細は描き直さない。描き直すと、再生中の動画が初めに戻るため
+function focusComment(mode) {
+  state.commentMode = mode;
+  const ta = $("#comment");
+  if (!ta) return;
+  ta.placeholder = commentPlaceholder();
+  ta.focus();
+}
+
+// resetCommentMode は、⌘+Enter の送り先と薄字を、ふつうのコメント（次の回答に付く）に戻す。書いたコメントは消さない
+function resetCommentMode() {
+  state.commentMode = null;
+  const ta = $("#comment");
+  if (ta) ta.placeholder = commentPlaceholder();
+}
+
+// leaveComment は、コメント欄からフォーカスを外し、1 文字のキーが効くように戻す。⌘+Enter の送り先も、次の回答に付ける形に戻す
+function leaveComment() {
+  resetCommentMode();
+  $("#comment")?.blur();
+}
+
+// onCommentBlur は、欄の外をクリックしたときや、拡張が Esc を先に取ったときにも、⌘+Enter の送り先を戻す。
+// 戻さないと、あとで欄をクリックして書いた ⌘+Enter で、気づかずに差し戻すか AI に返す。
+// 詳細の描き直しでも欄は一度外れるので、すぐには戻さない。描き直しがフォーカスを欄に戻していれば、送り先を残す
+function onCommentBlur() {
+  setTimeout(() => {
+    if (document.activeElement?.id !== "comment") resetCommentMode();
+  }, 0);
 }
 
 function select(key) {
@@ -338,10 +382,10 @@ async function answer(action, choice) {
   }
 }
 
-// startReply は m と「AI に返す」ボタンの動き。下書きがあればすぐ AI に返し、無ければ AI に返すコメント欄を開く
+// startReply は m と「AI に返す」ボタンの動き。下書きがあればすぐ AI に返し、無ければ AI に返すコメントを書くようにコメント欄に移る
 function startReply(it) {
   if ((state.drafts[keyOf(it)] || "").trim()) reply();
-  else { state.commentMode = "reply"; renderDetail(); }
+  else focusComment("reply");
 }
 
 // reply は下書きのコメントを AI に返す。項目は一覧に残り、AI の番になる
@@ -355,6 +399,8 @@ async function reply() {
     const res = await api(`${itemPath(it)}/reply`, { method: "POST", body: JSON.stringify({ comment }) });
     delete state.drafts[dk];
     state.commentMode = null;
+    // 返したあとはキー操作に戻す。欄にフォーカスが残ると、描き直したあともフォーカスが戻り、続けて押した j などが欄に入る
+    if ($("#comment")?.dataset.key === dk) leaveComment();
     const st = res.delivery?.state;
     toast(st === "undelivered" ? `AI に返した（未配達: ${res.delivery.error}）` : st === "no-target" ? "コメントを残した（from が空なので送っていない）" : "AI に返した（項目は開いたまま）");
     state.detail = null;
@@ -376,11 +422,10 @@ async function post(path, body = {}) {
 
 function onCommentKey(ev) {
   if (ev.isComposing) return;
+  // Esc は欄を出るだけにする。欄は消さず、書いたコメントも残す
   if (ev.key === "Escape") {
     ev.preventDefault();
-    state.commentMode = null;
-    ev.target.blur();
-    if (!state.drafts[state.sel]) renderDetail();
+    leaveComment();
     return;
   }
   if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey)) {
@@ -388,7 +433,10 @@ function onCommentKey(ev) {
     const it = state.detail;
     if (state.commentMode === "reject" && it?.negative_action) answer(it.negative_action);
     else if (state.commentMode === "reply") reply();
-    else { state.commentMode = null; ev.target.blur(); toast("コメントを下書きにした。次の回答に付く"); }
+    else {
+      leaveComment();
+      if (ev.target.value.trim()) toast("コメントを下書きにした。次の回答に付く");
+    }
   }
 }
 
@@ -425,8 +473,8 @@ async function onItemKey(ev, it) {
   else if (k === "r" && it.negative_action && it.status === "open") {
     ev.preventDefault();
     if ((state.drafts[keyOf(it)] || "").trim()) answer(it.negative_action);
-    else { state.commentMode = "reject"; renderDetail(); }
-  } else if (k === "c" && it.status === "open") { ev.preventDefault(); state.commentMode = "draft"; renderDetail(); }
+    else focusComment("reject");
+  } else if (k === "c" && it.status === "open") { ev.preventDefault(); focusComment(null); }
   else if (k === "m" && it.status === "open") {
     ev.preventDefault();
     startReply(it);

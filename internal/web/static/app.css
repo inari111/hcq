@@ -20,7 +20,8 @@ header { display: flex; gap: 1rem; align-items: center; padding: .5rem 1rem; bor
 header .hint { color: var(--muted); margin-left: auto; font-size: .85rem; }
 main { flex: 1; display: grid; grid-template-columns: minmax(260px, 38%) 1fr; min-height: 0; }
 #list { overflow-y: auto; border-right: 1px solid var(--border); }
-#detail { overflow-y: auto; padding: 1rem 1.4rem 4rem; }
+/* --detail-bottom は詳細の下の余白。下端に留めるコメント欄（.compose）が、この余白の分だけ下げて使う */
+#detail { overflow-y: auto; --detail-bottom: 4rem; padding: 1rem 1.4rem var(--detail-bottom); }
 .row { padding: .5rem .8rem; border-bottom: 1px solid var(--border); cursor: pointer; }
 .row.sel { background: var(--sel); }
 .row .meta { color: var(--muted); font-size: .8rem; display: flex; gap: .5rem; flex-wrap: wrap; }
@@ -49,6 +50,10 @@ textarea { width: 100%; min-height: 5.5rem; font: inherit; padding: .5rem; backg
 .evidence a { display: inline-block; margin: .2rem .6rem .2rem 0; }
 .answer { background: var(--ok-bg); color: var(--ok-fg); border-radius: 8px; padding: .5rem .8rem; }
 .buttons { margin: .6rem 0; }
+/* コメント欄と送るボタン。詳細が長くても、開いた時点で見えるように、詳細の下端に留める。
+   sticky は詳細の下の余白より上で止まり、余白の高さの分だけ下の本文が見えてしまうので、余白の分だけ下げる */
+.compose { position: sticky; bottom: calc(-1 * var(--detail-bottom)); background: var(--bg); border-top: 1px solid var(--border); padding-top: .6rem; }
+.compose .buttons { margin-bottom: 0; padding-bottom: .6rem; }
 .buttons button { font: inherit; font-size: .85rem; padding: .2rem .9rem; border: 1px solid var(--accent); border-radius: 8px; background: var(--accent-soft); color: var(--accent); cursor: pointer; }
 .buttons button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .thread { border-left: 3px solid var(--border); padding-left: .8rem; margin: .8rem 0; }
@@ -71,7 +76,7 @@ a { color: var(--accent); }
 @media (max-width: 720px) {
   main { grid-template-columns: 1fr; grid-template-rows: 40% 1fr; }
   #list { border-right: 0; border-bottom: 1px solid var(--border); }
-  #detail { padding: 1rem; }
+  #detail { padding: 1rem; --detail-bottom: 1rem; }
 }
 .pad { padding: 1rem; }
 /* 進行中とプラン */
