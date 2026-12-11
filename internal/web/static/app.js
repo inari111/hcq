@@ -287,6 +287,7 @@ function renderItemDetail() {
     ta.value = state.drafts[dk] || "";
     ta.addEventListener("input", () => { state.drafts[dk] = ta.value; });
     ta.addEventListener("keydown", onCommentKey);
+    ta.addEventListener("blur", onCommentBlur);
     // Vimium などの拡張は m をページより先に取るので、m が届かなくても AI に返せるようにボタンを置く。
     // コメント欄の後ろに置き、コメント欄から Tab で移って Enter で押せるようにする
     d.append(el("div", { class: "compose" }, ta,
@@ -316,13 +317,26 @@ function focusComment(mode) {
   ta.focus();
 }
 
-// leaveComment は、コメント欄からフォーカスを外し、1 文字のキーが効くように戻す。⌘+Enter の送り先も、次の回答に付ける形に戻す
-function leaveComment() {
+// resetCommentMode は、⌘+Enter の送り先と薄字を、ふつうのコメント（次の回答に付く）に戻す。書いたコメントは消さない
+function resetCommentMode() {
   state.commentMode = null;
   const ta = $("#comment");
-  if (!ta) return;
-  ta.placeholder = commentPlaceholder();
-  ta.blur();
+  if (ta) ta.placeholder = commentPlaceholder();
+}
+
+// leaveComment は、コメント欄からフォーカスを外し、1 文字のキーが効くように戻す。⌘+Enter の送り先も、次の回答に付ける形に戻す
+function leaveComment() {
+  resetCommentMode();
+  $("#comment")?.blur();
+}
+
+// onCommentBlur は、欄の外をクリックしたときや、拡張が Esc を先に取ったときにも、⌘+Enter の送り先を戻す。
+// 戻さないと、あとで欄をクリックして書いた ⌘+Enter で、気づかずに差し戻すか AI に返す。
+// 詳細の描き直しでも欄は一度外れるので、すぐには戻さない。描き直しがフォーカスを欄に戻していれば、送り先を残す
+function onCommentBlur() {
+  setTimeout(() => {
+    if (document.activeElement?.id !== "comment") resetCommentMode();
+  }, 0);
 }
 
 function select(key) {
