@@ -4,6 +4,8 @@
 
 hc（herdr-core）で動かしている司令塔・リードの Claude Code から、ユーザーへの判断の依頼をキューに集める道具。キューは司令塔（GitHub org）ごとに分かれる。ユーザーは TUI かブラウザで、全 org をまとめて、または org を切り替えながらキューを捌き、回答は `hc send` で依頼元に届く。
 
+hcq は **Human Call Queue** の略。人間にしか下せない判断（make the call）、つまり Claude Code のエージェントが頼む判断・承認・作業を並べるキュー。
+
 使い方（ユーザー向けの操作、エージェント向けの `hcq add` の書き方、回答が届く流れ、入れ替え手順）は [docs/usage.md](docs/usage.md) にまとめてある。
 
 ## インストール
