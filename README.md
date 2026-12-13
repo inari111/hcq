@@ -2,7 +2,7 @@
 
 [日本語](README.ja.md)
 
-hcq (**Human Call Queue**) queues the calls that only a human can make — decisions, approvals, and tasks — requested by Claude Code agents running as commanders or leads in hc (herdr-core). Queues are grouped by GitHub organization. Use the terminal UI (TUI) or a browser to review requests across all organizations or switch between queues. Replies are delivered to the requesting agent via `hc send`.
+hcq (**Human Call Queue**) queues the calls that only a human can make — decisions, approvals, and tasks — requested by Claude Code agents running as commanders or leads in hc (herdr-core). Commanders can also run in tabs of [Rex](https://www.superlogical.com/rex), a terminal app (see [Rex support](#rex-support)). Queues are grouped by GitHub organization. Use the terminal UI (TUI) or a browser to review requests across all organizations or switch between queues. Replies are delivered to the requesting agent via `hc send`, or through `hcq wait` for commanders running in Rex.
 
 The [Japanese usage guide](docs/usage.md) covers user operations, how agents submit requests with `hcq add`, reply delivery, and upgrades.
 
@@ -28,6 +28,15 @@ hcq tui --layout column   # Use a single column, e.g. beside an hc attach sessio
 hcq tui --plans           # Show the plans pane, hidden by default. See also hcq plan ls.
 hcq serve
 ```
+
+## Rex support
+
+To run an organization's commander in a Rex tab instead of hc, create an empty file at `<HCQ_ROOT>/<org>/rex`. For that organization:
+
+- hcq does not use `hc send`. Configure the commander's Claude Code to start `hcq wait` from its `SessionStart` and `Stop` hooks. `hcq wait` waits in the background and notifies the commander when a reply, a comment, or a closed-request notice arrives.
+- `hcq req ls`, the TUI, and the browser read workers' status from the Rex session named after the organization, not from hc. Link a worker to a request with `hcq req child`.
+
+The [Japanese usage guide, section 9](docs/usage.md#9-rex-で動く-org待って届ける形) covers the hook settings and details.
 
 ## Storage
 

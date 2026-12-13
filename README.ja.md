@@ -2,7 +2,7 @@
 
 [English](README.md)
 
-hcq（**Human Call Queue** の略）は、人間にしか下せない判断（make the call）を並べるキュー。hc（herdr-core）で動かしている司令塔・リードの Claude Code から、ユーザーへの判断・承認・作業の依頼を集める。キューは司令塔（GitHub org）ごとに分かれる。ユーザーは TUI かブラウザで、全 org をまとめて、または org を切り替えながらキューを捌き、回答は `hc send` で依頼元に届く。
+hcq（**Human Call Queue** の略）は、人間にしか下せない判断（make the call）を並べるキュー。hc（herdr-core）で動かしている司令塔・リードの Claude Code から、ユーザーへの判断・承認・作業の依頼を集める。司令塔は、ターミナルのアプリ [Rex](https://www.superlogical.com/rex) のタブでも動かせる（[Rex で動かす](#rex-で動かす)）。キューは司令塔（GitHub org）ごとに分かれる。ユーザーは TUI かブラウザで、全 org をまとめて、または org を切り替えながらキューを捌く。回答は `hc send` で依頼元に届く。Rex で動かす司令塔には、`hcq wait` が届ける。
 
 使い方（ユーザー向けの操作、エージェント向けの `hcq add` の書き方、回答が届く流れ、入れ替え手順）は [docs/usage.md](docs/usage.md) にまとめてある。
 
@@ -28,6 +28,15 @@ hcq tui --layout column   # 1 列で開く（端末を左右に分け、右で h
 hcq tui --plans           # プランの区画も出す（既定では出さない。プランの TODO は hcq plan ls でも見られる）
 hcq serve
 ```
+
+## Rex で動かす
+
+司令塔を hc ではなく Rex のタブで動かす org には、空のファイル `<HCQ_ROOT>/<org>/rex` を置く。その org では、hcq は次のように動く。
+
+- `hc send` を使わない。司令塔の Claude Code には、`SessionStart` と `Stop` の hook で `hcq wait` を起動する設定を渡す。`hcq wait` は裏で待ち、回答・コメント・依頼を閉じた知らせが出ると、司令塔に渡す
+- `hcq req ls`・TUI・ブラウザは、子（worker）の状態を hc ではなく、org と同じ名前の Rex のセッションから読む。子は `hcq req child` で依頼に紐づける
+
+hook の設定と細かい動きは [docs/usage.md の 9 節](docs/usage.md#9-rex-で動く-org待って届ける形) にまとめてある。
 
 ## 保存の形式
 
