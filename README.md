@@ -2,9 +2,7 @@
 
 [日本語](README.ja.md)
 
-hcq queues requests for human decisions from Claude Code agents running as commanders or leads in hc (herdr-core). Queues are grouped by GitHub organization. Use the terminal UI (TUI) or a browser to review requests across all organizations or switch between queues. Replies are delivered to the requesting agent via `hc send`.
-
-hcq stands for **Human Call Queue**: a queue of calls that only a human can make — decisions, approvals, and tasks requested by Claude Code agents.
+hcq (**Human Call Queue**) queues the calls that only a human can make — decisions, approvals, and tasks — requested by Claude Code agents running as commanders or leads in hc (herdr-core). Queues are grouped by GitHub organization. Use the terminal UI (TUI) or a browser to review requests across all organizations or switch between queues. Replies are delivered to the requesting agent via `hc send`.
 
 The [Japanese usage guide](docs/usage.md) covers user operations, how agents submit requests with `hcq add`, reply delivery, and upgrades.
 
