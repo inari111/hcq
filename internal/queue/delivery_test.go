@@ -123,24 +123,32 @@ func TestSettleDelivery(t *testing.T) {
 }
 
 func TestItemAnnounceable(t *testing.T) {
-	answered := Item{From: "acme", Status: StatusAnswered, Answer: &Answer{Action: "ack"}, Delivery: &Delivery{State: DeliveryPending}}
-	commented := Item{From: "acme", Status: StatusOpen, Turn: TurnAgent, Delivery: &Delivery{State: DeliveryPending}}
+	answered := Item{Org: "acme", From: "acme", Status: StatusAnswered, Answer: &Answer{Action: "ack"}, Delivery: &Delivery{State: DeliveryPending}}
+	commented := Item{Org: "acme", From: "acme", Status: StatusOpen, Turn: TurnAgent, Delivery: &Delivery{State: DeliveryPending}}
+	child := answered
+	child.From = "acme-agent-docs"
 	tests := []struct {
 		name string
 		it   Item
 		to   string
+		rex  bool
 		want bool
 	}{
-		{"回答が付いた項目", answered, "acme", true},
-		{"コメントが返された項目（AI の番）", commented, "acme", true},
-		{"届け先が違う", answered, "acme-lead", false},
-		{"待つ側の名前が空", answered, "", false},
-		{"届けの記録が無い", Item{From: "acme", Status: StatusOpen, Turn: TurnUser}, "acme", false},
-		{"司令塔が処理を終えた（closed）", func() Item { it := answered; it.Status = StatusClosed; return it }(), "acme", false},
+		{"回答が付いた項目", answered, "acme", true, true},
+		{"コメントが返された項目（AI の番）", commented, "acme", true, true},
+		{"届け先が違う", answered, "acme-lead", true, false},
+		{"待つ側の名前が空", answered, "", true, false},
+		{"届けの記録が無い", Item{Org: "acme", From: "acme", Status: StatusOpen, Turn: TurnUser}, "acme", true, false},
+		{"司令塔が処理を終えた（closed）", func() Item { it := answered; it.Status = StatusClosed; return it }(), "acme", true, false},
+		{"Rex: 子が from の項目も、org の司令塔に知らせる", child, "acme", true, true},
+		{"Rex: org の名前は大文字小文字を無視する", child, "ACME", true, true},
+		{"Rex: 子が from の項目は、その子の名前でも受け取れる", child, "acme-agent-docs", true, true},
+		{"Rex: org でも from でもない名前には知らせない", child, "acme-lead", true, false},
+		{"hc: 子が from の項目は、org の名前では受け取らない（hc send が子に届ける）", child, "acme", false, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.it.Announceable(tt.to); got != tt.want {
+			if got := tt.it.Announceable(tt.to, tt.rex); got != tt.want {
 				t.Fatalf("Announceable = %v, want %v", got, tt.want)
 			}
 		})
@@ -161,7 +169,7 @@ func TestDeliveryNotice(t *testing.T) {
 		{"届かなかった", false, item(DeliveryUndelivered, "acme", StatusAnswered), NoticeUndelivered},
 		{"Rex: 届かなかった", true, item(DeliveryUndelivered, "acme", StatusAnswered), NoticeUndelivered},
 		{"Rex: 知らせたが読まれていない", true, item(DeliveryAnnounced, "acme", StatusAnswered), NoticeUnread},
-		{"Rex: 届け先が org と違うので、知らせる待ち受けが無い", true, item(DeliveryPending, "acme-lead", StatusAnswered), NoticeUnwatched},
+		{"Rex: 届け先が org と違う pending も、待ち受けが司令塔に知らせる前", true, item(DeliveryPending, "acme-lead", StatusAnswered), NoticeQueued},
 		{"Rex: 届け先が org と同じ pending は、待ち受けが知らせる前", true, item(DeliveryPending, "acme", StatusAnswered), NoticeQueued},
 		{"hc: 届け先が org と違っても、hc send が届けるので印を出さない", false, item(DeliveryPending, "acme-lead", StatusAnswered), ""},
 		{"hc: pending は hc send を実行しているあいだだけなので、印を出さない", false, item(DeliveryPending, "acme", StatusAnswered), ""},
@@ -187,24 +195,22 @@ func TestStuck(t *testing.T) {
 	}
 	tests := []struct {
 		name string
-		rex  bool
 		it   Item
 		want bool
 	}{
-		{"届かなかった", true, item(DeliveryUndelivered, 3, 0, "acme", StatusAnswered), true},
-		{"知らせ直しても読まれていない", true, item(DeliveryAnnounced, 2, 0, "acme", StatusAnswered), true},
-		{"1 回知らせただけ（司令塔が読むまでの数秒）", true, item(DeliveryAnnounced, 1, time.Hour, "acme", StatusAnswered), false},
-		{"回答した直後（待ち受けがすぐ知らせる）", true, item(DeliveryPending, 0, StuckAfter-time.Second, "acme", StatusAnswered), false},
-		{"知らせる前のまま 5 分（待ち受けが動いていない）", true, item(DeliveryPending, 0, StuckAfter, "acme", StatusAnswered), true},
-		{"Rex: 届け先が org と違うので、だれにも知らされない", true, item(DeliveryPending, 0, 0, "acme-lead", StatusAnswered), true},
-		{"hc: 届け先が org と違っても、hc send が届ける", false, item(DeliveryPending, 0, 0, "acme-lead", StatusAnswered), false},
-		{"読まれた", true, item(DeliveryDelivered, 1, time.Hour, "acme", StatusAnswered), false},
-		{"閉じた項目は、司令塔が処理を終えている", true, item(DeliveryUndelivered, 3, 0, "acme", StatusClosed), false},
-		{"届けの記録が無い", true, Item{Org: "acme", From: "acme", Status: StatusAnswered}, false},
+		{"届かなかった", item(DeliveryUndelivered, 3, 0, "acme", StatusAnswered), true},
+		{"知らせ直しても読まれていない", item(DeliveryAnnounced, 2, 0, "acme", StatusAnswered), true},
+		{"1 回知らせただけ（司令塔が読むまでの数秒）", item(DeliveryAnnounced, 1, time.Hour, "acme", StatusAnswered), false},
+		{"回答した直後（待ち受けがすぐ知らせる）", item(DeliveryPending, 0, StuckAfter-time.Second, "acme", StatusAnswered), false},
+		{"知らせる前のまま 5 分（待ち受けが動いていない）", item(DeliveryPending, 0, StuckAfter, "acme", StatusAnswered), true},
+		{"届け先が org と違う回答の直後（待ち受けが司令塔にすぐ知らせる）", item(DeliveryPending, 0, 0, "acme-lead", StatusAnswered), false},
+		{"読まれた", item(DeliveryDelivered, 1, time.Hour, "acme", StatusAnswered), false},
+		{"閉じた項目は、司令塔が処理を終えている", item(DeliveryUndelivered, 3, 0, "acme", StatusClosed), false},
+		{"届けの記録が無い", Item{Org: "acme", From: "acme", Status: StatusAnswered}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.it.Stuck(tt.rex, now); got != tt.want {
+			if got := tt.it.Stuck(now); got != tt.want {
 				t.Fatalf("Stuck = %v, want %v", got, tt.want)
 			}
 		})

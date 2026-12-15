@@ -1,6 +1,9 @@
 package queue
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // DeliveryAnnounced は、待ち受け（hcq wait）が司令塔に知らせたが、司令塔がまだ読んでいない状態。
 // Rex で動く org（<Root>/<org>/rex がある org）でだけ書く
@@ -93,10 +96,25 @@ func (d Delivery) Settle(rex bool, now time.Time) Delivery {
 	return d
 }
 
-// Announceable は、to 宛ての待ち受けが知らせる対象の項目かを返す。
+// DeliversTo は、項目の回答・コメントを name（司令塔の HCQ_FROM）が受け取るかを返す。rex は、項目の org が Rex で動くか。
+// 待ち受けが知らせる項目と、hcq get で読んだことにできる項目を、この決まりで揃える。
+//
+//   - 項目の from と同じ名前は、受け取る
+//   - Rex で動く org では、org と同じ名前（司令塔）が、from がだれでも受け取る。
+//     子が自分の名前を from にして足した項目は、子が回答より先に終わっていることが多い。司令塔が受け取らないと、回答がだれにも届かない
+//
+// hc で動く org は、hc send で from に届けるので、from と同じ名前だけにする
+func (it Item) DeliversTo(name string, rex bool) bool {
+	if name == "" {
+		return false
+	}
+	return it.From == name || (rex && it.Org != "" && strings.EqualFold(it.Org, name))
+}
+
+// Announceable は、to 宛ての待ち受けが知らせる対象の項目かを返す。rex は、項目の org が Rex で動くか。
 // 閉じた項目は、司令塔が処理を終えているので知らせない
-func (it Item) Announceable(to string) bool {
-	if it.Delivery == nil || to == "" || it.From != to || it.Status == StatusClosed {
+func (it Item) Announceable(to string, rex bool) bool {
+	if it.Delivery == nil || !it.DeliversTo(to, rex) || it.Status == StatusClosed {
 		return false
 	}
 	return it.Answer != nil || it.Turn == TurnAgent
@@ -121,20 +139,18 @@ func (d Delivery) Stuck(now time.Time) bool {
 	return false
 }
 
-// Stuck は、回答・コメントの届けが進んでいないと分かった項目かを返す。rex は、項目の org が Rex で動くか。
-// 届け先が org と違う項目は、Rex で動く org では知らせる待ち受けが無いので、回答した時点で進まないと分かる
-func (it Item) Stuck(rex bool, now time.Time) bool {
+// Stuck は、回答・コメントの届けが進んでいないと分かった項目かを返す
+func (it Item) Stuck(now time.Time) bool {
 	if it.Delivery == nil || it.Status == StatusClosed {
 		return false
 	}
-	return it.Delivery.Stuck(now) || it.DeliveryNotice(rex) == NoticeUnwatched
+	return it.Delivery.Stuck(now)
 }
 
 // 届けについて画面に出す区分。ターミナルの画面と Web UI は、この値で印を決める
 const (
 	NoticeUndelivered = "undelivered" // 届かなかった。送り直せる
 	NoticeUnread      = "unread"      // 待ち受けが知らせたが、司令塔がまだ読んでいない
-	NoticeUnwatched   = "unwatched"   // 届け先が org と違い、知らせる待ち受けが無い
 	NoticeQueued      = "queued"      // 待ち受けが知らせる前
 )
 
@@ -150,9 +166,6 @@ func (it Item) DeliveryNotice(rex bool) string {
 		return NoticeUndelivered
 	case d.State == DeliveryAnnounced:
 		return NoticeUnread
-	// Rex で動く org の待ち受けは、org と同じ名前宛てのものだけを知らせる
-	case rex && d.State == DeliveryPending && it.From != it.Org:
-		return NoticeUnwatched
 	// hc で動く org の pending は、hc send を実行しているあいだだけなので出さない
 	case rex && d.State == DeliveryPending:
 		return NoticeQueued

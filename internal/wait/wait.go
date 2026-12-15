@@ -23,7 +23,7 @@ const (
 type Config struct {
 	Queues *queue.Registry
 	Org    string               // 待つ org（HCQ_ORG）
-	To     string               // この名前宛てのものだけを知らせる（HCQ_FROM）
+	To     string               // この名前が受け取るものだけを知らせる（HCQ_FROM）。org と同じ名前なら、子が from の項目も受け取る（queue.Item.DeliversTo）
 	Policy queue.AnnouncePolicy // 知らせ直す間隔と回数
 	Poll   time.Duration        // 0 なら DefaultPoll
 	// LockRetry は、ロックを取れなかったときに、もう一度試すまでの時間。0 なら DefaultLockRetry
@@ -144,7 +144,7 @@ func sweeper(c Config) (func() ([]string, error), error) {
 				return nil, err
 			}
 			for _, it := range got {
-				lines = append(lines, deliver.Message(it, items.Store.Ref))
+				lines = append(lines, deliver.WaitMessage(it, items.Store.Ref, c.To))
 			}
 		}
 		if reqs != nil {

@@ -34,27 +34,27 @@ func deliveryState(t *testing.T, s *Store, id string) string {
 	return it.Delivery.State
 }
 
-// 起動した時点で pending のものは、待たずに知らせる。知らせたものは、間隔が空くまで知らせ直さない
+// 起動した時点で pending のものは、待たずに知らせる。知らせたものは、間隔が空くまで知らせ直さない。
+// 子が from の項目も、待ち受けの前から pending のまま残っていれば、最初の見回りで org の司令塔に知らせる
 func TestSweepAnnouncesPendingOnce(t *testing.T) {
 	s, now := newRexStore(t)
 	a := answeredItem(t, s, "acme")
 	b := answeredItem(t, s, "acme")
-	other := answeredItem(t, s, "acme-lead") // 届け先が違う項目は、この待ち受けの相手ではない
+	child := answeredItem(t, s, "acme-agent-docs")
 	in := decisionInput()
 	in.From = "acme"
 	open, _ := s.Add(in) // 回答の無い項目
 
 	w := newSweeper(s, "acme")
-	if got := sweep(t, w); !slices.Equal(got, []string{a.ID, b.ID}) {
-		t.Fatalf("1 回目 = %v", got)
+	want := []string{a.ID, b.ID, child.ID}
+	slices.Sort(want)
+	if got := sweep(t, w); !slices.Equal(got, want) {
+		t.Fatalf("1 回目 = %v, want %v", got, want)
 	}
-	for _, id := range []string{a.ID, b.ID} {
+	for _, id := range want {
 		if st := deliveryState(t, s, id); st != DeliveryAnnounced {
 			t.Fatalf("%s の届け = %q", id, st)
 		}
-	}
-	if st := deliveryState(t, s, other.ID); st != DeliveryPending {
-		t.Fatalf("届け先が違う項目の届け = %q", st)
 	}
 	if st := deliveryState(t, s, open.ID); st != "" {
 		t.Fatalf("回答の無い項目の届け = %q", st)
@@ -65,27 +65,42 @@ func TestSweepAnnouncesPendingOnce(t *testing.T) {
 	}
 }
 
-// 読まれないまま間隔が空いたら知らせ直し、上限まで知らせても読まれなければ undelivered にする
+// 読まれないまま間隔が空いたら知らせ直し、上限まで知らせても読まれなければ undelivered にする。
+// 子が from の項目にも、同じ間隔と回数を当てる
 func TestSweepReannouncesThenGivesUp(t *testing.T) {
-	s, now := newRexStore(t)
-	a := answeredItem(t, s, "acme")
-	w := newSweeper(s, "acme")
-	for i := range 3 {
-		if got := sweep(t, w); !slices.Equal(got, []string{a.ID}) {
-			t.Fatalf("%d 回目の知らせ = %v", i+1, got)
-		}
-		*now = now.Add(5 * time.Minute)
+	for _, from := range []string{"acme", "acme-agent-docs"} {
+		t.Run(from, func(t *testing.T) {
+			s, now := newRexStore(t)
+			a := answeredItem(t, s, from)
+			w := newSweeper(s, "acme")
+			for i := range 3 {
+				if got := sweep(t, w); !slices.Equal(got, []string{a.ID}) {
+					t.Fatalf("%d 回目の知らせ = %v", i+1, got)
+				}
+				*now = now.Add(5 * time.Minute)
+			}
+			if got := sweep(t, w); len(got) != 0 {
+				t.Fatalf("4 回目を知らせた: %v", got)
+			}
+			it, _, _ := s.Get(a.ID)
+			if it.Delivery.State != DeliveryUndelivered || it.Delivery.Attempts != 3 || it.Delivery.Error != UnreadError {
+				t.Fatalf("delivery = %+v", it.Delivery)
+			}
+			*now = now.Add(time.Hour)
+			if got := sweep(t, w); len(got) != 0 {
+				t.Fatalf("あきらめた項目を知らせた: %v", got)
+			}
+		})
 	}
-	if got := sweep(t, w); len(got) != 0 {
-		t.Fatalf("4 回目を知らせた: %v", got)
-	}
-	it, _, _ := s.Get(a.ID)
-	if it.Delivery.State != DeliveryUndelivered || it.Delivery.Attempts != 3 || it.Delivery.Error != UnreadError {
-		t.Fatalf("delivery = %+v", it.Delivery)
-	}
-	*now = now.Add(time.Hour)
-	if got := sweep(t, w); len(got) != 0 {
-		t.Fatalf("あきらめた項目を知らせた: %v", got)
+}
+
+// org と違う名前の待ち受けは、その名前が from の項目だけを知らせる
+func TestSweepOtherNameAnnouncesOnlyItsOwn(t *testing.T) {
+	s, _ := newRexStore(t)
+	answeredItem(t, s, "acme")
+	lead := answeredItem(t, s, "acme-lead")
+	if got := sweep(t, newSweeper(s, "acme-lead")); !slices.Equal(got, []string{lead.ID}) {
+		t.Fatalf("got = %v", got)
 	}
 }
 

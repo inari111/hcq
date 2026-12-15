@@ -16,7 +16,7 @@ const SweepRefresh = time.Minute
 // そのため、item.json が書き換わった項目だけを読み直す
 type Sweeper struct {
 	Store  *Store
-	To     string // この名前宛ての項目だけを知らせる（HCQ_FROM）
+	To     string // この名前が受け取る項目だけを知らせる（HCQ_FROM。Item.DeliversTo）
 	Policy AnnouncePolicy
 
 	seen      map[string]swept
@@ -38,9 +38,9 @@ func Changed(a, b os.FileInfo) bool {
 // ボールの位置（Turn）を見ないのは、コメントの書き込みが item.json、thread.jsonl の順で、
 // そのあいだに読むと、届けは pending なのにボールがユーザーにある項目に見えるため。
 // 知らせるかは、Store.Announce が項目のロックの中で読み直して決める
-func candidate(it Item, to string) bool {
+func candidate(it Item, to string, rex bool) bool {
 	d := it.Delivery
-	if d == nil || to == "" || it.From != to || it.Status == StatusClosed {
+	if d == nil || !it.DeliversTo(to, rex) || it.Status == StatusClosed {
 		return false
 	}
 	return d.State == DeliveryPending || d.State == DeliveryAnnounced
@@ -75,7 +75,7 @@ func (w *Sweeper) Sweep() ([]Item, error) {
 		if !ok || Changed(cur.stamp, fi) {
 			cur = swept{stamp: fi}
 			// 読めない項目は飛ばす。1 件が壊れていても、ほかの項目の知らせを止めない（壊れた項目は、画面の一覧がエラーで出す）
-			if it, err := w.Store.read(id); err == nil && candidate(it, w.To) {
+			if it, err := w.Store.read(id); err == nil && candidate(it, w.To, w.Store.Rex) {
 				cur.d = new(*it.Delivery)
 			}
 		}

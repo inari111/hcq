@@ -124,6 +124,39 @@ func TestRunAnnouncesWhatIsPendingAtStart(t *testing.T) {
 	}
 }
 
+// 子が自分の名前を from にして足した項目の回答も、org の司令塔に知らせる。行には元の from を書く。
+// 子は回答より先に終わっていることが多いので、司令塔に知らせないと、回答がだれにも届かない。
+// 待ち受けより前に回答して pending のまま残っていた項目も、最初の見回りで知らせる
+func TestRunAnnouncesChildItemToCommander(t *testing.T) {
+	reg := newOrg(t)
+	st := store(t, reg)
+	it, err := st.Add(queue.AddInput{Type: "review", Priority: "P1", Area: "docs", From: "acme-agent-docs", Title: "手順書を見て"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Answer(it.ID, queue.Answer{Action: "approve"}); err != nil {
+		t.Fatal(err)
+	}
+
+	lines, err := Run(t.Context(), config(reg))
+	if err != nil || len(lines) != 1 {
+		t.Fatalf("lines = %q err = %v", lines, err)
+	}
+	if want := "hcq " + it.ID + "（from: acme-agent-docs）に回答: approve。詳細は hcq get " + it.ID + " --org acme で読み"; !strings.HasPrefix(lines[0], want) {
+		t.Errorf("項目の行 = %q", lines[0])
+	}
+	if got := state(t, st, it.ID); got != queue.DeliveryAnnounced {
+		t.Errorf("項目の届け = %q", got)
+	}
+	// 知らせを受けた司令塔（HCQ_FROM は org と同じ名前）が hcq get で読んだら、届いたことにする
+	if _, err := st.MarkRead(it.ID, "acme"); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(t, st, it.ID); got != queue.DeliveryDelivered {
+		t.Errorf("読んだあとの届け = %q", got)
+	}
+}
+
 // 待っているあいだに付いた回答を知らせて終わる
 func TestRunWaitsForAnswer(t *testing.T) {
 	reg := newOrg(t)

@@ -155,21 +155,33 @@ func TestRexAnsweredItemReturnsWhenStuck(t *testing.T) {
 	}
 }
 
-// 届け先が org と違う項目は、Rex で動く org では知らせる待ち受けが無い。回答したら、一覧に残して印を出す
-func TestRexUnwatchedItemStaysListed(t *testing.T) {
+// 子が自分の名前を from にして足した項目も、回答したら待ち受けが司令塔に知らせる。
+// 回答した直後は既定の一覧から外れ、知らせ直しても読まれないと、司令塔宛ての項目と同じ印で一覧に戻る
+func TestRexChildItemGoesToCommander(t *testing.T) {
 	m, _, st, _ := rexSetup(t, 120, 40)
-	lead, err := st.Add(queue.AddInput{Type: "review", Priority: "P0", Area: "blog", From: "acme-lead", Title: "リードが出した項目"})
+	child, err := st.Add(queue.AddInput{Type: "review", Priority: "P0", Area: "blog", From: "acme-agent-docs", Title: "子が出した項目"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.Answer(lead.ID, queue.Answer{Action: "approve", Via: "tui"}); err != nil {
+	if _, err := st.Answer(child.ID, queue.Answer{Action: "approve", Via: "tui"}); err != nil {
 		t.Fatal(err)
 	}
 	m = reload(t, m)
-	m.selectItem(mustItem(t, st, lead.ID))
+	if v := m.plain(); strings.Contains(v, "子が出した項目") {
+		t.Fatalf("回答した直後に既定の一覧に残った:\n%s", v)
+	}
+
+	again := queue.AnnouncePolicy{Max: 3}
+	for range 2 {
+		if _, step, err := st.Announce(child.ID, "acme", again); err != nil || step != queue.StepAnnounce {
+			t.Fatalf("step = %v err = %v", step, err)
+		}
+	}
+	m = reload(t, m)
+	m.selectItem(mustItem(t, st, child.ID))
 	m = step(t, m, m.loadDetail()())
 	v := m.plain()
-	for _, want := range []string{"[answered] 知らせる相手なし", "届け先（acme-lead）が org（acme）と違う"} {
+	for _, want := range []string{"[answered] 司令塔が未読", "まだ読まれていない（知らせ 2 回"} {
 		if !strings.Contains(v, want) {
 			t.Errorf("画面に %q が無い:\n%s", want, v)
 		}
