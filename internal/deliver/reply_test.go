@@ -57,6 +57,27 @@ func TestMessageDoesNotDoublePeriod(t *testing.T) {
 	}
 }
 
+// 待ち受けが司令塔に知らせる文は、hc send の配達文と同じ形にする。
+// 項目の from が知らせる相手と違えば（子が自分の名前を from にして足した項目）、id のあとに元の from を書く
+func TestWaitMessage(t *testing.T) {
+	answered := queue.Item{ID: "x", From: "acme", Answer: &queue.Answer{Action: "approve"}}
+	if got, want := WaitMessage(answered, "--org acme", "acme"), Message(answered, "--org acme"); got != want {
+		t.Fatalf("from が知らせる相手と同じ: WaitMessage = %q, Message = %q", got, want)
+	}
+
+	answered.From = "acme-agent-docs"
+	got := WaitMessage(answered, "--org acme", "acme")
+	if want := "hcq x（from: acme-agent-docs）に回答: approve。詳細は hcq get x --org acme で読み"; !strings.HasPrefix(got, want) {
+		t.Fatalf("回答: %q が %q で始まらない", got, want)
+	}
+
+	commented := queue.Item{ID: "y", From: "acme-agent-docs", Thread: []queue.ThreadEntry{{Role: queue.RoleUser, Text: "差分を見せて"}}}
+	got = WaitMessage(commented, "--org acme", "acme")
+	if want := "hcq y（from: acme-agent-docs）にコメント（回答ではない。項目は開いたまま）: 差分を見せて。hcq get y --org acme で読んで"; !strings.HasPrefix(got, want) {
+		t.Fatalf("コメント: %q が %q で始まらない", got, want)
+	}
+}
+
 func TestRedeliverUndeliveredReply(t *testing.T) {
 	svc, fs, it := setup(t)
 	fs.err = errors.New("exit 3")

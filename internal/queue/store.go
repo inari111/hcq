@@ -264,7 +264,7 @@ func (s *Store) List(f Filter) ([]Item, error) {
 		// Turn で絞るのは、司令塔が拾い漏れを確かめるとき。後回しはユーザーが隠しただけなので除かない。
 		// open でない項目は Turn が空なので、下の Turn の比べで除かれる
 		case !f.All && f.Turn == "":
-			stuck := f.Stuck && s.Rex && it.Status == StatusAnswered && it.Stuck(s.Rex, now)
+			stuck := f.Stuck && s.Rex && it.Status == StatusAnswered && it.Stuck(now)
 			if (it.Status != StatusOpen && !stuck) || it.Snoozed(now) {
 				continue
 			}
@@ -386,7 +386,7 @@ func (s *Store) Announce(id, to string, p AnnouncePolicy) (Item, Step, error) {
 	step := StepWait
 	err := s.update(id, func(it *Item) error {
 		out = *it
-		if !it.Announceable(to) {
+		if !it.Announceable(to, s.Rex) {
 			return errUnchanged
 		}
 		now := s.Now()
@@ -414,13 +414,13 @@ func (s *Store) Announce(id, to string, p AnnouncePolicy) (Item, Step, error) {
 }
 
 // MarkRead は、reader（司令塔の名前）が項目を読んだことを書き、読んだ時点の項目を返す。
-// delivered にするのは、reader が項目の from と同じで、まだ読まれていない届けがあるときだけ。
+// delivered にするのは、reader が項目の届けを受け取る相手（Item.DeliversTo）で、まだ読まれていない届けがあるときだけ。
 // 待ち受けが知らせる条件（Announceable）と揃えて、知らせたのに読んだことにできない項目を作らない
 func (s *Store) MarkRead(id, reader string) (Item, error) {
 	var out Item
 	err := s.update(id, func(it *Item) error {
 		out = *it
-		if it.Delivery == nil || reader == "" || it.From != reader {
+		if it.Delivery == nil || !it.DeliversTo(reader, s.Rex) {
 			return errUnchanged
 		}
 		d, ok := it.Delivery.Read(s.Now())

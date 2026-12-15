@@ -77,9 +77,9 @@ func TestAnswerInRexOrgWaitsForCommander(t *testing.T) {
 	if w.Code != http.StatusOK || got.Delivery == nil || got.Delivery.State != queue.DeliveryPending || ns.sent != 0 {
 		t.Fatalf("code = %d delivery = %+v sent = %d", w.Code, got.Delivery, ns.sent)
 	}
-	// setup の項目は届け先が lead。org（acme）と違うので、知らせる待ち受けが無い項目として一覧に残る
+	// setup の項目は届け先が lead で、org（acme）と違う。それでも待ち受けが司令塔に知らせるので、知らせる前は既定の一覧から外れる
 	items := listItems(t, s, "?org=acme").Items
-	if len(items) != 1 || items[0].Notice != queue.NoticeUnwatched {
+	if len(items) != 0 {
 		t.Fatalf("items = %+v", items)
 	}
 

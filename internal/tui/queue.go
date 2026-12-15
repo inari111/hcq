@@ -317,8 +317,6 @@ func noticeTag(notice, sep string) string {
 	switch notice {
 	case queue.NoticeUnread:
 		return stWarn.Render(sep + "司令塔が未読")
-	case queue.NoticeUnwatched:
-		return stWarn.Render(sep + "知らせる相手なし")
 	case queue.NoticeQueued:
 		return stMuted.Render(sep + "知らせる前")
 	}
@@ -336,8 +334,6 @@ func deliveryLines(it queue.Item) []string {
 		return []string{stWarn.Render("届いていない: " + d.Error + "（d で送り直す）")}
 	case it.Notice == queue.NoticeUnread:
 		return []string{stWarn.Render(fmt.Sprintf("司令塔に知らせたが、まだ読まれていない（知らせ %d 回 · 最後は %s）", d.Attempts, d.At.Local().Format("15:04")))}
-	case it.Notice == queue.NoticeUnwatched:
-		return []string{stWarn.Render(fmt.Sprintf("届け先（%s）が org（%s）と違う。待ち受けは org 宛てのものだけを知らせるので、だれにも知らされない", it.From, it.Org))}
 	case it.Notice == queue.NoticeQueued:
 		return []string{stMuted.Render("司令塔には、待ち受け（hcq wait）がこれから知らせる")}
 	}

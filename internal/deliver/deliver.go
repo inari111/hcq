@@ -46,12 +46,27 @@ func (h HC) Send(ctx context.Context, to, msg string) error {
 // ref はキューを指す CLI の引数（--org acme など）で、hcq get / close / reply に付ける。
 // 回答が無ければ、最後の打ち返し（AI に返したコメント）の配達文にする
 func Message(it queue.Item, ref string) string {
+	return message(it, ref, "hcq "+it.ID+" ")
+}
+
+// WaitMessage は、待ち受け（hcq wait）が to（司令塔）に知らせる文を作る。形は Message と同じ。
+// 項目の from が to と違えば、id のあとに元の from を書く。Rex で動く org では、子が自分の名前を from にして足した項目も
+// 司令塔に知らせるので、書かないと、司令塔はどの子が出した項目かを hcq get で読むまで分からない
+func WaitMessage(it queue.Item, ref, to string) string {
+	if it.From == to {
+		return Message(it, ref)
+	}
+	return message(it, ref, "hcq "+it.ID+"（from: "+it.From+"）")
+}
+
+// message は、head（「hcq <id> 」など、文の頭）に続けて、回答か打ち返しの文を作る
+func message(it queue.Item, ref, head string) string {
 	a := it.Answer
 	if a == nil {
-		return commentMessage(it, ref)
+		return commentMessage(it, ref, head)
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "hcq %s に回答: %s", it.ID, a.Action)
+	fmt.Fprintf(&b, "%sに回答: %s", head, a.Action)
 	if a.Choice != "" {
 		label := ""
 		for _, o := range it.Options {
@@ -71,7 +86,7 @@ func Message(it queue.Item, ref string) string {
 }
 
 // commentMessage は打ち返しの配達文を作る。稼働中の司令塔がスキルを読み直していなくても返せるよう、返し方を文に書く
-func commentMessage(it queue.Item, ref string) string {
+func commentMessage(it queue.Item, ref, head string) string {
 	text := ""
 	for i := len(it.Thread) - 1; i >= 0; i-- {
 		if it.Thread[i].Role == queue.RoleUser {
@@ -79,8 +94,8 @@ func commentMessage(it queue.Item, ref string) string {
 			break
 		}
 	}
-	return fmt.Sprintf("hcq %s にコメント（回答ではない。項目は開いたまま）: %s%s で読んで対応し、返事は %s --message \"<返事>\" で送る。close はしない",
-		it.ID, sentence(text), command("get", it.ID, ref), command("reply", it.ID, ref))
+	return fmt.Sprintf("%sにコメント（回答ではない。項目は開いたまま）: %s%s で読んで対応し、返事は %s --message \"<返事>\" で送る。close はしない",
+		head, sentence(text), command("get", it.ID, ref), command("reply", it.ID, ref))
 }
 
 func command(sub, id, ref string) string {

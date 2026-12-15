@@ -23,6 +23,7 @@ const waitUsage = `hcq wait - 司令塔に知らせるものが出るまで待�
 Claude Code の hook（asyncRewake を付けた SessionStart と Stop）から起動すると、止まっていた司令塔がその行で新しいターンを始める。
 
 知らせるもの: --from（既定は環境変数 HCQ_FROM）宛ての、項目への回答、項目へのコメント、依頼を閉じた知らせ
+--from が org と同じ名前（司令塔）なら、from が子の名前の項目も知らせる。その行には、元の from を書く（hcq <id>（from: <子の名前>）に回答: …）
 知らせたものを司令塔が読んだことにする操作: 項目は hcq get <id>、依頼は hcq req ack <id>
 読まれないものは、5 分おきに 3 回まで知らせる。3 回知らせても読まれなければ、届かなかったものとして画面に出す
 
@@ -54,7 +55,7 @@ func cmdWait(args []string) (err error) {
 		return nil
 	}
 	fs, w := newFlags("wait")
-	from := fs.String("from", os.Getenv("HCQ_FROM"), "この名前宛てのものだけを知らせる（既定は環境変数 HCQ_FROM）")
+	from := fs.String("from", os.Getenv("HCQ_FROM"), "この名前宛てのものだけを知らせる。org と同じ名前なら、from が子の名前の項目も知らせる（既定は環境変数 HCQ_FROM）")
 	pos, err := parse(fs, args)
 	if err != nil {
 		return err

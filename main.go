@@ -452,11 +452,8 @@ func cmdAnswer(args []string) error {
 	if it.Delivery.Error != "" {
 		fmt.Printf(", %s", it.Delivery.Error)
 	}
-	switch it.Notice {
-	case queue.NoticeQueued:
+	if it.Notice == queue.NoticeQueued {
 		fmt.Print("。司令塔には、待ち受け（hcq wait）が知らせる")
-	case queue.NoticeUnwatched:
-		fmt.Printf("。届け先（%s）が org（%s）と違うので、だれにも知らされない", it.From, it.Org)
 	}
 	fmt.Println("）")
 	return nil

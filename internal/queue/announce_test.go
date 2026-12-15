@@ -179,17 +179,17 @@ func TestAnnounceFollowsPolicy(t *testing.T) {
 	}
 }
 
-// 待ち受けは、自分の名前宛てのものだけを知らせる。閉じた項目は知らせない
+// 待ち受けは、自分の名前宛てのものと、org と同じ名前なら org のどの項目も知らせる。閉じた項目は知らせない
 func TestAnnounceSkips(t *testing.T) {
 	s, _ := newRexStore(t)
 	p := DefaultAnnouncePolicy()
 
 	other := answeredItem(t, s, "acme-lead")
-	got, step, err := s.Announce(other.ID, "acme", p)
+	got, step, err := s.Announce(other.ID, "acme-other", p)
 	if err != nil || step != StepWait || got.Delivery.State != DeliveryPending {
-		t.Fatalf("届け先が違う項目: step = %v delivery = %+v err = %v", step, got.Delivery, err)
+		t.Fatalf("org でも届け先でもない名前: step = %v delivery = %+v err = %v", step, got.Delivery, err)
 	}
-	if got.Notice != NoticeUnwatched {
+	if got.Notice != NoticeQueued {
 		t.Errorf("届け先が org と違う項目の区分 = %q", got.Notice)
 	}
 
@@ -207,6 +207,17 @@ func TestAnnounceSkips(t *testing.T) {
 	}
 	if _, step, err := s.Announce(open.ID, "acme-lead-blog", p); err != nil || step != StepWait {
 		t.Fatalf("回答もコメントも無い項目: step = %v err = %v", step, err)
+	}
+}
+
+// Rex で動く org では、子が自分の名前を from にして足した項目も、org の司令塔に知らせる。
+// 子は回答より先に終わっていることが多く、司令塔が受け取らないと、回答がだれにも届かない
+func TestAnnounceChildItemToCommander(t *testing.T) {
+	s, _ := newRexStore(t)
+	child := answeredItem(t, s, "acme-agent-docs")
+	got, step, err := s.Announce(child.ID, "acme", DefaultAnnouncePolicy())
+	if err != nil || step != StepAnnounce || got.Delivery.State != DeliveryAnnounced || got.Delivery.Attempts != 1 || got.Notice != NoticeUnread {
+		t.Fatalf("step = %v delivery = %+v notice = %q err = %v", step, got.Delivery, got.Notice, err)
 	}
 }
 
@@ -276,6 +287,23 @@ func TestMarkRead(t *testing.T) {
 		if err != nil || got.Delivery.State != DeliveryPending {
 			t.Fatalf("reader %q: delivery = %+v err = %v", reader, got.Delivery, err)
 		}
+	}
+
+	// 子が from の項目は、知らせを受けた司令塔（org と同じ名前）が読んだら届いたことにする。子が読んでも同じ
+	for _, reader := range []string{"acme", "acme-agent-docs"} {
+		child := answeredItem(t, s, "acme-agent-docs")
+		s.Announce(child.ID, "acme", p)
+		if got, err := s.MarkRead(child.ID, reader); err != nil || got.Delivery.State != DeliveryDelivered || got.Notice != "" {
+			t.Fatalf("子が from の項目を %q が読んだ: delivery = %+v notice = %q err = %v", reader, got.Delivery, got.Notice, err)
+		}
+	}
+
+	// hc で動く org では、届け先（from）に hc send で届けるので、org と同じ名前が読んでも届いたことにしない
+	hc, _ := newRexStore(t)
+	hc.Rex = false
+	lead := answeredItem(t, hc, "acme-lead")
+	if got, err := hc.MarkRead(lead.ID, "acme"); err != nil || got.Delivery.State != DeliveryPending {
+		t.Fatalf("hc: delivery = %+v err = %v", got.Delivery, err)
 	}
 
 	if _, err := s.MarkRead("20261208-1000-nope-01", "acme"); err == nil {
@@ -408,7 +436,7 @@ func TestAnswerAndReplyReturnCurrentNotice(t *testing.T) {
 	if it := answeredItem(t, s, "acme"); it.Notice != NoticeQueued {
 		t.Errorf("司令塔宛ての回答 = %q", it.Notice)
 	}
-	if it := answeredItem(t, s, "acme-lead"); it.Notice != NoticeUnwatched {
+	if it := answeredItem(t, s, "acme-lead"); it.Notice != NoticeQueued {
 		t.Errorf("届け先が org と違う回答 = %q", it.Notice)
 	}
 	in := decisionInput()

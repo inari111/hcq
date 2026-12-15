@@ -231,9 +231,9 @@ func TestKanbanRequestColumns(t *testing.T) {
 		{name: "回答を、待ち受けがこれから知らせる",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1", answered(before(4*time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(4*time.Minute), 0)))),
 			column: ColumnWorking},
-		{name: "回答の届け先が org と違う",
-			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1", from("lead"), answered(before(time.Minute)), delivery(queue.DeliveryPending, queue.NoticeUnwatched, before(time.Minute), 0)))),
-			column: ColumnCheck, action: ActionTellRecipient},
+		{name: "子が from の項目の回答も、待ち受けが司令塔にこれから知らせる",
+			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1", from("acme-agent-docs"), answered(before(time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(time.Minute), 0)))),
+			column: ColumnWorking},
 		{name: "回答を 2 回知らせたが、まだ読まれていない（決め 1）",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1", answered(before(20*time.Minute)), delivery(queue.DeliveryAnnounced, queue.NoticeUnread, before(5*time.Minute), 2)))),
 			column: ColumnWorking},
@@ -318,9 +318,8 @@ func TestKanbanItemColumns(t *testing.T) {
 		{name: "打ち返しが届かなかった（決め 2）",
 			item:   item("i1", agentTurn, delivery(queue.DeliveryUndelivered, queue.NoticeUndelivered, before(30*time.Minute), 1)),
 			column: ColumnCheck, action: ActionRedeliver},
-		{name: "打ち返しの届け先が org と違う",
-			item:   item("i1", from("lead"), agentTurn, delivery(queue.DeliveryPending, queue.NoticeUnwatched, before(time.Minute), 0)),
-			column: ColumnCheck, action: ActionTellRecipient},
+		{name: "子が from の項目への打ち返しも、待ち受けが司令塔にこれから知らせる",
+			item: item("i1", from("acme-agent-docs"), agentTurn, delivery(queue.DeliveryPending, queue.NoticeQueued, before(time.Minute), 0)), column: ColumnWorking},
 		{name: "打ち返しを、待ち受けが 5 分知らせていない",
 			item:   item("i1", agentTurn, delivery(queue.DeliveryPending, queue.NoticeQueued, before(5*time.Minute), 0)),
 			column: ColumnCheck, action: ActionResumeCommander},
@@ -333,9 +332,9 @@ func TestKanbanItemColumns(t *testing.T) {
 		{name: "回答が届かなかった",
 			item:   item("i1", answered(before(time.Hour)), delivery(queue.DeliveryUndelivered, queue.NoticeUndelivered, before(time.Hour), 1)),
 			column: ColumnCheck, action: ActionRedeliver},
-		{name: "回答の届け先が org と違う",
-			item:   item("i1", from("lead"), answered(before(time.Minute)), delivery(queue.DeliveryPending, queue.NoticeUnwatched, before(time.Minute), 0)),
-			column: ColumnCheck, action: ActionTellRecipient},
+		{name: "子が from の項目の回答を、待ち受けが 5 分知らせていない",
+			item:   item("i1", from("acme-agent-docs"), answered(before(5*time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(5*time.Minute), 0)),
+			column: ColumnCheck, action: ActionResumeCommander},
 		{name: "回答を、待ち受けが 5 分知らせていない",
 			item:   item("i1", answered(before(5*time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(5*time.Minute), 0)),
 			column: ColumnCheck, action: ActionResumeCommander},
@@ -603,13 +602,9 @@ func TestKanbanReasons(t *testing.T) {
 			reqView("dropped", request.StateDropped, before(day)),
 			// 未配達の項目を最後に置く。最初に見つけた項目の すること を出す誤りでも、落ちるようにするため
 			reqView("mixed", request.StateWorking, before(time.Hour), linked(
-				item("i8", from("lead"), answered(before(time.Minute)), delivery(queue.DeliveryPending, queue.NoticeUnwatched, before(time.Minute), 0)),
+				item("i8", from("acme-agent-docs"), answered(before(10*time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(10*time.Minute), 0)),
 				item("i9", answered(before(10*time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(10*time.Minute), 0)),
 				ng("i7"))),
-			reqView("unwatched", request.StateWorking, before(time.Hour), linked(
-				item("i4", from("lead"), answered(before(time.Minute)), delivery(queue.DeliveryPending, queue.NoticeUnwatched, before(time.Minute), 0)),
-				item("i5", from("lead"), answered(before(time.Minute)), delivery(queue.DeliveryPending, queue.NoticeUnwatched, before(time.Minute), 0)),
-				item("i6", from("acme-commander"), answered(before(time.Minute)), delivery(queue.DeliveryPending, queue.NoticeUnwatched, before(time.Minute), 0)))),
 		},
 		Now: boardNow,
 	})
@@ -626,34 +621,12 @@ func TestKanbanReasons(t *testing.T) {
 	if r := reason("unread"); !strings.Contains(r, "2 回") {
 		t.Errorf("unread: %q", r)
 	}
-	// すること は届け先のタブを開くことなので、届け先の名前を 1 回ずつ出す
-	if r := reason("unwatched"); !strings.Contains(r, "（lead・acme-commander）") || !strings.Contains(r, "3 件") {
-		t.Errorf("unwatched: %q", r)
-	}
 	// 届けが止まった項目が 3 件あっても、出している すること（送り直す）で片付くのは 1 件
 	if c, _ := cardOf(k, KindRequest, "acme", "mixed"); c.Action != ActionRedeliver || !strings.Contains(c.Reason, "（1 件）") {
 		t.Errorf("mixed: action = %q, reason = %q", c.Action, c.Reason)
 	}
 	if c, _ := cardOf(k, KindRequest, "acme", "dropped"); !c.Dropped {
 		t.Errorf("dropped: %+v", c)
-	}
-}
-
-// Rex で動く org の待ち受けは、届け先が org と違う項目を知らせない。届け先は司令塔とは限らないので、
-// カードは届け先の名前を出し、届け先のタブを開くよう案内する
-func TestKanbanUnwatchedPointsToRecipient(t *testing.T) {
-	k := BuildKanban(KanbanInput{
-		Items: []queue.Item{item("i1", from("lead"), answered(before(time.Minute)), delivery(queue.DeliveryPending, queue.NoticeUnwatched, before(time.Minute), 0))},
-		Now:   boardNow,
-	})
-	c, ok := cardOf(k, KindItem, "acme", "i1")
-	if !ok {
-		t.Fatalf("項目のカードが無い: %+v", k.Cards)
-	}
-	// すること は、回答の届けにも打ち返しの届けにも出るので、どちらかの名前を書かない
-	if c.Action != ActionTellRecipient || !strings.Contains(c.Reason, "lead") || !strings.Contains(c.ActionLabel, "届け先") ||
-		strings.Contains(c.ActionLabel, "司令塔") || strings.Contains(c.ActionLabel, "回答") {
-		t.Errorf("action = %q, reason = %q, action label = %q", c.Action, c.Reason, c.ActionLabel)
 	}
 }
 

@@ -191,20 +191,35 @@ func TestAnswerOutputWithoutMarker(t *testing.T) {
 	}
 }
 
-// 届け先が org と違う項目は、Rex で動く org では、だれにも知らされないことを hcq answer が出す
-func TestAnswerOutputForUnwatchedItem(t *testing.T) {
+// 子が自分の名前を from にして足した項目も、Rex で動く org では、待ち受けが司令塔に知らせる。
+// 知らせの行には元の from を書き、司令塔（HCQ_FROM は org と同じ名前）が hcq get で読むと、届いたことになる
+func TestChildItemAnnouncedToCommander(t *testing.T) {
 	setRexEnv(t)
 	st, err := (&where{org: "acme"}).store()
 	if err != nil {
 		t.Fatal(err)
 	}
-	it, err := st.Add(queue.AddInput{Type: "review", Priority: "P2", Area: "blog", From: "acme-lead", Title: "差分を見る"})
+	it, err := st.Add(queue.AddInput{Type: "review", Priority: "P2", Area: "blog", From: "acme-agent-docs", Title: "差分を見る"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := capture(t, func() error { return cmdAnswer([]string{it.ID, "--org", "acme", "--action", "approve"}) })
-	if !strings.Contains(out, "届け先（acme-lead）が org（acme）と違うので、だれにも知らされない") || strings.Contains(out, "待ち受け") {
+	if !strings.Contains(out, "配達: pending。司令塔には、待ち受け（hcq wait）が知らせる") {
 		t.Fatalf("answer: %q", out)
+	}
+
+	t.Setenv("HCQ_ORG", "acme")
+	t.Setenv("HCQ_FROM", "acme")
+	got, err := captureStderr(t, func() error { return cmdWait(nil) })
+	if code, ok := errors.AsType[exitStatus](err); !ok || code != 2 {
+		t.Fatalf("err = %v（終了コード 2 で終わるはず）", err)
+	}
+	if want := "hcq " + it.ID + "（from: acme-agent-docs）に回答: approve。"; !strings.HasPrefix(got, want) || strings.Count(got, "\n") != 1 {
+		t.Fatalf("stderr = %q", got)
+	}
+	capture(t, func() error { return cmdGet([]string{it.ID}) })
+	if d := delivery(t, st, it.ID); d.State != queue.DeliveryDelivered {
+		t.Fatalf("司令塔の hcq get のあと: %+v", d)
 	}
 }
 

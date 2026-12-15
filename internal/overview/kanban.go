@@ -37,7 +37,6 @@ const (
 	ActionReissue         = "reissue"          // 司令塔に、項目を出し直してもらう
 	ActionAnswerChild     = "answer-child"     // 子のタブを開いて、答える
 	ActionCloseChild      = "close-child"      // 要らなければ、子のタブを閉じる
-	ActionTellRecipient   = "tell-recipient"   // 届け先のタブを開いて、項目を読むよう伝える
 )
 
 // DoneWithin は、終わった依頼と項目を「完了」の列に出す期間。過ぎたものは、件数だけ出す
@@ -58,8 +57,6 @@ func ActionLabel(a string) string {
 		return "子のタブを開いて、答える"
 	case ActionCloseChild:
 		return "要らなければ、タブを閉じる"
-	case ActionTellRecipient:
-		return "届け先のタブを開いて、項目を読むよう伝える"
 	}
 	return ""
 }
@@ -290,8 +287,6 @@ func stuckAction(it queue.Item, now time.Time) string {
 	switch it.Notice {
 	case queue.NoticeUndelivered:
 		return ActionRedeliver
-	case queue.NoticeUnwatched:
-		return ActionTellRecipient
 	case queue.NoticeQueued:
 		if it.Delivery != nil && it.Delivery.Stuck(now) {
 			return ActionResumeCommander
@@ -315,11 +310,8 @@ func deliveryNoun(it queue.Item) string {
 
 // stuckReason は、届けが進んでいない項目 1 つの理由
 func stuckReason(it queue.Item, action string) string {
-	switch action {
-	case ActionRedeliver:
+	if action == ActionRedeliver {
 		return deliveryNoun(it) + "が、司令塔に届いていない"
-	case ActionTellRecipient:
-		return "届け先（" + it.From + "）が org と違うので、待ち受けが知らせない"
 	}
 	return deliveryNoun(it) + "を、待ち受けが 5 分以上知らせていない"
 }
@@ -341,16 +333,6 @@ func stuckSummary(items []queue.Item, now time.Time) (reason, action string) {
 			hit = append(hit, it)
 		}
 	}
-	if action == ActionTellRecipient {
-		// すること は届け先のタブを開くことなので、どの届け先かを出す
-		var to []string
-		for _, it := range hit {
-			if !slices.Contains(to, it.From) {
-				to = append(to, it.From)
-			}
-		}
-		return fmt.Sprintf("届け先（%s）が org と違う項目があり、待ち受けが知らせない（%d 件）", strings.Join(to, "・"), len(hit)), action
-	}
 	noun := deliveryNoun(hit[0])
 	if slices.ContainsFunc(hit, func(it queue.Item) bool { return deliveryNoun(it) != noun }) {
 		noun = "回答・打ち返し"
@@ -362,7 +344,7 @@ func stuckSummary(items []queue.Item, now time.Time) (reason, action string) {
 }
 
 func actionRank(a string) int {
-	return slices.Index([]string{ActionRedeliver, ActionTellRecipient, ActionResumeCommander}, a)
+	return slices.Index([]string{ActionRedeliver, ActionResumeCommander}, a)
 }
 
 // progressNote は、作業中の項目の今の様子を 1 行にする

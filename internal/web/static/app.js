@@ -148,7 +148,6 @@ function renderWaitStopped(orgs) {
 // noticeTag は、Rex で動く org の届けについて、一覧の行に付ける印（notice は hcq が決めた区分）
 function noticeTag(notice) {
   if (notice === "unread") return el("span", { class: "tag warn" }, "司令塔が未読");
-  if (notice === "unwatched") return el("span", { class: "tag warn" }, "知らせる相手なし");
   if (notice === "queued") return el("span", { class: "tag queued" }, "知らせる前");
   return null;
 }
@@ -167,7 +166,6 @@ function deliveryNote(it) {
   if (!d) return null;
   if (d.state === "undelivered") return el("p", { class: "undelivered" }, `届いていない: ${d.error}（d で送り直す）`);
   if (it.notice === "unread") return el("p", { class: "undelivered" }, `司令塔に知らせたが、まだ読まれていない（知らせ ${d.attempts} 回 · 最後は ${new Date(d.at).toLocaleTimeString("ja-JP")}）`);
-  if (it.notice === "unwatched") return el("p", { class: "undelivered" }, `届け先（${it.from}）が org（${it.org}）と違う。待ち受けは org 宛てのものだけを知らせるので、だれにも知らされない`);
   if (it.notice === "queued") return el("p", { class: "kv" }, "司令塔には、待ち受け（hcq wait）がこれから知らせる");
   return null;
 }
@@ -893,7 +891,7 @@ const COLUMNS = [
 // カードの種類を、カードの上の行に出す語（依頼と、待ち受けが動いていない org のカードには出さない。org のカードは題で分かる）
 const KINDS = { item: "項目", child: "子" };
 // 依頼のカードの すること が、紐づいた項目の届けに効くとき（依頼の 9）の、その届けの印
-const ACTION_NOTICES = { redeliver: "undelivered", "tell-recipient": "unwatched", "resume-commander": "queued" };
+const ACTION_NOTICES = { redeliver: "undelivered", "resume-commander": "queued" };
 // 依頼の詳細の状態の印に、ボードの列を出す。印の色は、進行中の表示上の状態と同じものを使う
 const COLUMN_VIEWS = { "your-turn": "your-turn", check: "stale", working: "working", done: "done" };
 
