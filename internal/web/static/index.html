@@ -8,13 +8,16 @@
 </head>
 <body>
 <header>
-  <strong>hcq</strong>
+  <strong class="brand"><svg width="27" height="27" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 9 14 3l11 6-11 6zM3 15l11 6 11-6M3 21l11 6 11-6"/></svg>hcq</strong>
   <nav id="views" class="orgs views" aria-label="表示の切り替え"></nav>
-  <nav id="orgs" class="orgs" aria-label="org の切り替え"></nav>
-  <span id="count"></span>
-  <label><input type="checkbox" id="show-all"> <span id="show-all-label">回答済み・後回しも表示</span>（tab）</label>
-  <span class="hint">? でキー一覧</span>
+  <select id="orgs" aria-label="org の切り替え"></select>
+  <button class="hint" aria-label="キー操作" title="キー操作">?</button>
 </header>
+<div class="toolbar">
+  <strong id="view-title"></strong>
+  <span id="count"></span>
+  <label><input type="checkbox" id="show-all"> <span id="show-all-label"></span><kbd>Tab</kbd></label>
+</div>
 <p id="wait-stopped" role="status" hidden></p>
 <main>
   <nav id="list" aria-label="一覧"></nav>
