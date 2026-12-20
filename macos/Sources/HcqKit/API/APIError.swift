@@ -30,3 +30,15 @@ extension APIError: LocalizedError {
         }
     }
 }
+
+extension APIError {
+    /// `hcq serve` の起動の確かめで、起動の失敗に数えるか。
+    /// 届かない・時間切れ・403（token が合わない）だけ数える。ほかの応答は、サーバーに届いていて token も通っているので、
+    /// つながった扱いにする（1 つの org の項目が壊れて 400 になっても、ほかの画面は使えるため）。
+    public var failsHealthCheck: Bool {
+        switch self {
+        case .forbidden, .transport, .unknownResult: true
+        case .notFound, .conflict, .badRequest, .server, .decoding: false
+        }
+    }
+}

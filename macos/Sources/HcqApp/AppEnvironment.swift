@@ -12,6 +12,8 @@ final class AppEnvironment {
 
     let serve: ServeProcess
     private(set) var api: (any HcqAPI)?
+    /// `api` と同時に変わる（つながっていれば両方あり、そうでなければ両方 nil）
+    private(set) var connection: Connection?
     private(set) var isTerminating = false
     /// 変更は次の起動・再起動から効く
     var settings: ServeSettings {
@@ -21,14 +23,16 @@ final class AppEnvironment {
         }
     }
 
-    @ObservationIgnored private var apiConnection: Connection?
-
     init() {
         // 起動引数（`-hcqPath /path`）も読めるよう、UserDefaults.standard から読む
         let loaded = Self.loadSettings()
         settings = loaded
         serve = ServeProcess(settings: loaded, healthCheck: { connection in
-            _ = try await APIClient(connection: connection).items(org: nil, all: false)
+            do {
+                _ = try await APIClient(connection: connection).items(org: nil, all: false)
+            } catch let error as APIError where !error.failsHealthCheck {
+                // サーバーに届き、token も通った。画面のエラーは、画面が出す
+            }
         })
         observeState()
     }
@@ -72,12 +76,12 @@ final class AppEnvironment {
     private func syncAPI() {
         guard case .connected(let connection) = serve.state else {
             api = nil
-            apiConnection = nil
+            self.connection = nil
             return
         }
-        if connection != apiConnection {
+        if connection != self.connection {
             api = APIClient(connection: connection)
-            apiConnection = connection
+            self.connection = connection
         }
     }
 }

@@ -15,4 +15,12 @@ struct APIErrorTests {
             #expect(!text.contains("HcqKit.APIError"))
         }
     }
+
+    @Test func healthCheckFailsOnlyWhenServerIsUnreachableOrTokenRejected() {
+        let fails: [APIError] = [.forbidden("x"), .transport("x"), .unknownResult]
+        let passes: [APIError] = [.badRequest("x"), .notFound("x"), .conflict("x"),
+                                  .server(status: 500, message: "x"), .decoding("x")]
+        for e in fails { #expect(e.failsHealthCheck, "\(e)") }
+        for e in passes { #expect(!e.failsHealthCheck, "\(e)") }
+    }
 }
