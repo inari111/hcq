@@ -210,6 +210,109 @@
         "type": "idea"
       },
       {
+        "at": "2026-11-12T08:47:00+09:00",
+        "children": [
+          {
+            "live": true,
+            "name": "beta-logger",
+            "status": "working",
+            "status_at": "2026-11-12T08:58:00+09:00"
+          }
+        ],
+        "column": "your-turn",
+        "folded": true,
+        "id": "20261112-0847-01",
+        "kind": "request",
+        "org": "beta",
+        "priority": "P3",
+        "request": {
+          "children": [
+            {
+              "address": "block:l",
+              "agent": "claude-code",
+              "name": "beta-logger",
+              "rex": {
+                "block": "block:l",
+                "capture": "rex capture -s beta -w beta-logger --trim",
+                "session": "beta",
+                "started_at": "2026-11-12T08:47:00+09:00",
+                "tab": "beta-logger"
+              },
+              "state": "live",
+              "status": "working",
+              "status_ms": 1794441480000
+            }
+          ],
+          "children_from": "rex",
+          "created_at": "2026-11-12T08:47:00+09:00",
+          "id": "20261112-0847-01",
+          "items": [
+            "20261112-0820-api-01"
+          ],
+          "linked_children": [
+            {
+              "block": "block:l",
+              "name": "beta-logger",
+              "started_at": "2026-11-12T08:47:00+09:00"
+            }
+          ],
+          "linked_items": [
+            {
+              "area": "api",
+              "created_at": "2026-11-12T08:20:00+09:00",
+              "from": "beta-lead",
+              "id": "20261112-0820-api-01",
+              "org": "beta",
+              "priority": "P3",
+              "snooze_until": "2026-11-12T12:00:00+09:00",
+              "status": "open",
+              "title": "古い API キーを整理する",
+              "turn": "user",
+              "type": "idea"
+            }
+          ],
+          "org": "beta",
+          "state": "working",
+          "summary": "ログの形式をそろえる",
+          "timeline": [
+            {
+              "at": "2026-11-12T08:58:00+09:00",
+              "kind": "child",
+              "text": "working",
+              "who": "beta-logger"
+            },
+            {
+              "at": "2026-11-12T08:47:00+09:00",
+              "kind": "created",
+              "text": "依頼を作った: ログ基盤の整理"
+            },
+            {
+              "at": "2026-11-12T08:20:00+09:00",
+              "item": "20261112-0820-api-01",
+              "kind": "item",
+              "ref": "古い API キーを整理する",
+              "text": "P3 idea を出した",
+              "who": "beta-lead"
+            }
+          ],
+          "title": "ログ基盤の整理",
+          "updated_at": "2026-11-12T08:47:00+09:00",
+          "user_turn": 1,
+          "view": "your-turn",
+          "view_label": "あなたの番"
+        },
+        "title": "ログ基盤の整理",
+        "waiting": [
+          {
+            "id": "20261112-0820-api-01",
+            "priority": "P3",
+            "snoozed": true,
+            "title": "古い API キーを整理する",
+            "type": "idea"
+          }
+        ]
+      },
+      {
         "action": "resume-commander",
         "action_label": "司令塔のタブを開いて、ターンを 1 つ進める",
         "at": "2026-11-12T08:46:00+09:00",
@@ -219,6 +322,25 @@
         "org": "beta",
         "reason": "回答が、司令塔に届かない。司令塔がまだ読んでいない届けが、5 分以上残っている",
         "title": "待ち受け（hcq wait）が動いていない"
+      },
+      {
+        "action": "close-child",
+        "action_label": "要らなければ、タブを閉じる",
+        "at": "2026-11-12T08:58:00+09:00",
+        "children": [
+          {
+            "live": true,
+            "name": "beta-forgot",
+            "status": "done",
+            "status_at": "2026-11-12T08:58:00+09:00"
+          }
+        ],
+        "column": "check",
+        "id": "beta-forgot",
+        "kind": "child",
+        "org": "beta",
+        "reason": "依頼に紐づいていない子が残っている（状態は done）",
+        "title": "beta-forgot"
       },
       {
         "action": "redeliver",
@@ -329,6 +451,47 @@
         "reason": "回答を知らせたが、司令塔がまだ読んでいない（知らせ 2 回）",
         "title": "ログを足した",
         "type": "fyi"
+      },
+      {
+        "at": "2026-11-12T08:48:00+09:00",
+        "column": "done",
+        "dropped": true,
+        "id": "20261112-0848-01",
+        "kind": "request",
+        "org": "beta",
+        "request": {
+          "children": [],
+          "children_from": "rex",
+          "created_at": "2026-11-12T08:48:00+09:00",
+          "id": "20261112-0848-01",
+          "linked_items": [],
+          "notes": [
+            {
+              "at": "2026-11-12T08:48:00+09:00",
+              "text": "方針が変わったので取り下げる"
+            }
+          ],
+          "org": "beta",
+          "state": "dropped",
+          "timeline": [
+            {
+              "at": "2026-11-12T08:48:00+09:00",
+              "kind": "note",
+              "text": "方針が変わったので取り下げる"
+            },
+            {
+              "at": "2026-11-12T08:48:00+09:00",
+              "kind": "created",
+              "text": "依頼を作った: 古い API の廃止"
+            }
+          ],
+          "title": "古い API の廃止",
+          "updated_at": "2026-11-12T08:48:00+09:00",
+          "user_turn": 0,
+          "view": "dropped",
+          "view_label": "取り下げ"
+        },
+        "title": "古い API の廃止"
       },
       {
         "at": "2026-11-12T08:25:00+09:00",

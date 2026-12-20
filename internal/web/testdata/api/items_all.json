@@ -204,6 +204,19 @@
         "type": "fyi"
       },
       {
+        "area": "api",
+        "created_at": "2026-11-12T08:20:00+09:00",
+        "from": "beta-lead",
+        "id": "20261112-0820-api-01",
+        "org": "beta",
+        "priority": "P3",
+        "snooze_until": "2026-11-12T12:00:00+09:00",
+        "status": "open",
+        "title": "古い API キーを整理する",
+        "turn": "user",
+        "type": "idea"
+      },
+      {
         "area": "blog",
         "created_at": "2026-11-12T08:30:00+09:00",
         "from": "acme-lead",

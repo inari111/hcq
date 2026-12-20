@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/inari111/hcq/internal/plan"
 	"github.com/inari111/hcq/internal/queue"
 	"github.com/inari111/hcq/internal/request"
+	"github.com/inari111/hcq/internal/rex"
 )
 
 // Mac アプリの Swift のテストは、testdata/api の golden を読んで API の応答の形を確かめる
@@ -72,7 +74,7 @@ func newGoldenScene(t *testing.T) *goldenScene {
 	// 一時ディレクトリは 1 つにまとめ、golden では 1 つの接頭辞（<ROOT>）に置き換える
 	root := t.TempDir()
 	hcqRoot, src := filepath.Join(root, "commander"), filepath.Join(root, "src")
-	for _, d := range []string{"acme/queue", "acme/requests", "beta/queue"} {
+	for _, d := range []string{"acme/queue", "acme/requests", "beta/queue", "beta/requests"} {
 		if err := os.MkdirAll(filepath.Join(hcqRoot, d), 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -174,6 +176,11 @@ func newGoldenScene(t *testing.T) *goldenScene {
 	}
 	at(8, 59)
 	answer("beta", queued.ID, queue.Answer{Action: "choose", Choice: "A", Via: "web"})
+	// 後回しにした項目。Rex の org の依頼に紐づけ、依頼のカードの待っている項目に snoozed を出す
+	at(8, 20)
+	betaSnoozed := add(beta, queue.AddInput{Type: "idea", Priority: "P3", Area: "api", From: "beta-lead", Title: "古い API キーを整理する"})
+	_, err = beta.Snooze(betaSnoozed.ID, goldenNow.Add(3*time.Hour))
+	must(err)
 
 	// プラン: 進行中のもの・終わったもの・登録したが消えたもの
 	writePlan := func(dir, name, doc string) string {
@@ -206,6 +213,30 @@ func newGoldenScene(t *testing.T) *goldenScene {
 	_, err = reqs.Close(ctx, snd, old.ID, "web")
 	must(err)
 	snd.err = nil
+
+	// Rex で動く org の依頼。子は Rex から読む（status_ms と status_at が入る）。取り下げた依頼も 1 件置く
+	at(8, 47)
+	betaReqs, err := s.src.Requests("beta")
+	must(err)
+	betaReqs.Now = now
+	logging, err := betaReqs.Add(request.AddInput{Title: "ログ基盤の整理", Summary: "ログの形式をそろえる"})
+	must(err)
+	_, err = betaReqs.LinkItem(logging.ID, betaSnoozed.ID)
+	must(err)
+	_, err = betaReqs.LinkChild(logging.ID, "beta-logger", "block:l")
+	must(err)
+	at(8, 48)
+	dropped, err := betaReqs.Add(request.AddInput{Title: "古い API の廃止"})
+	must(err)
+	_, err = betaReqs.Set(dropped.ID, request.SetInput{State: request.StateDropped, Note: "方針が変わったので取り下げる"})
+	must(err)
+	reportedAt := time.Date(2026, 11, 12, 8, 58, 0, 0, goldenNow.Location())
+	s.src.Rex = &rex.Reader{Now: now, Client: &rex.Fake{Sessions: []rex.FakeSession{{Name: "beta", Tabs: []rex.FakeTab{
+		rex.ClaudeTab("beta-commander", "block:c", "idle", reportedAt),
+		rex.ClaudeTab("beta-logger", "block:l", "working", reportedAt),
+		rex.ClaudeTab("beta-forgot", "block:f", "done", reportedAt),
+	}}}}}
+
 	fake.Terminals = []hc.Terminal{
 		{Address: "t1", Name: "acme-migrate", State: "live", Status: "working", Labels: map[string]string{"org": "acme", request.LabelKey: working.ID}},
 		{Address: "t2", Name: "acme-forgot", State: "live", Status: "done", Labels: map[string]string{"org": "acme"}, Title: "付け忘れ"},
@@ -214,8 +245,44 @@ func newGoldenScene(t *testing.T) *goldenScene {
 	clk = goldenNow
 	return &goldenScene{srv: s, root: root, ids: map[string]string{
 		"decision": decision.ID, "undelivered": undelivered.ID, "snooze": forSnooze.ID, "reply": forReply.ID, "brain": forBrain.ID,
-		"working": working.ID, "old": old.ID, "betaOpen": betaOpen.ID,
+		"working": working.ID, "old": old.ID, "betaOpen": betaOpen.ID, "logging": logging.ID,
 	}}
+}
+
+// newRexErrorScene は、Rex で動く org（beta）の子を Rex から読めない場面を作る。依頼は 1 件で、子を 1 つ紐づけてある
+func newRexErrorScene(t *testing.T) *goldenScene {
+	t.Helper()
+	root := t.TempDir()
+	hcqRoot, src := filepath.Join(root, "commander"), filepath.Join(root, "src")
+	if err := os.MkdirAll(filepath.Join(hcqRoot, "beta", "queue"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(hcqRoot, "beta", "requests"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := func() time.Time { return goldenNow }
+	reg := &queue.Registry{Root: hcqRoot, Now: now}
+	snd := &recSender{}
+	s, err := New(&deliver.Service{Queues: reg, Sender: snd}, 8765, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.WithSource(&overview.Source{Queues: reg, Plans: &plan.Scanner{Src: src, Root: hcqRoot}, HC: &hc.Fake{}, Sender: snd, Now: now})
+	markRex(t, s, "beta")
+	reqs, err := s.src.Requests("beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reqs.Now = now
+	r, err := reqs.Add(request.AddInput{Title: "ログ基盤の整理"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reqs.LinkChild(r.ID, "beta-logger", "block:l"); err != nil {
+		t.Fatal(err)
+	}
+	s.src.Rex = &rex.Reader{Now: now, Client: &rex.Fake{Err: errors.New("サーバーにつながらない")}}
+	return &goldenScene{srv: s, root: root, ids: map[string]string{"logging": r.ID}}
 }
 
 // cases は golden を取る要求を、送る順に返す。GET を先に全部取るのは、POST で記録が変わると、後の GET の中身が変わるため
@@ -259,7 +326,7 @@ func (g *goldenScene) normalize(v any) any {
 			for _, p := range prefixes {
 				x = strings.ReplaceAll(x, p, "<ROOT>")
 			}
-			return x
+			return inGoldenZone(x)
 		case []any:
 			for i := range x {
 				x[i] = walk(x[i])
@@ -272,6 +339,20 @@ func (g *goldenScene) normalize(v any) any {
 		return v
 	}
 	return walk(v)
+}
+
+// time.UnixMilli と time.Time の JSON は機械の Local の時差で出るので、goldenNow の時差に直す
+var rfc3339Prefix = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d`)
+
+func inGoldenZone(s string) string {
+	if !rfc3339Prefix.MatchString(s) {
+		return s
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return s
+	}
+	return t.In(goldenNow.Location()).Format(time.RFC3339)
 }
 
 func decodeJSON(b []byte) (any, error) {
@@ -372,13 +453,27 @@ func diffPaths(path string, want, got any, out *[]string) {
 
 func TestGolden(t *testing.T) {
 	g := newGoldenScene(t)
+	checkGoldens(t, g, g.cases())
+}
+
+// Rex を読めない org の依頼とボード。別のサーバーで取る
+func TestGoldenRexError(t *testing.T) {
+	g := newRexErrorScene(t)
+	checkGoldens(t, g, []goldenCase{
+		{file: "requests_rex_error.json", method: "GET", path: "/api/requests"},
+		{file: "board_rex_error.json", method: "GET", path: "/api/board"},
+	})
+}
+
+func checkGoldens(t *testing.T, g *goldenScene, cases []goldenCase) {
+	t.Helper()
 	dir := filepath.Join("testdata", "api")
 	if *update {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, c := range g.cases() {
+	for _, c := range cases {
 		got := g.golden(t, c)
 		file := filepath.Join(dir, c.file)
 		if *update {

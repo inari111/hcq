@@ -76,6 +76,50 @@ import Testing
         #expect(b.cards.contains { !$0.folded })
     }
 
+    // Rex で動く org の応答の形。キーの綴りが変わると、ここで読めなくなる
+    @Test func rexOrgRequestsAndBoard() throws {
+        let r = try decode(RequestsResponse.self, "requests")
+        let view = try #require(r.requests.first { $0.org == "beta" && $0.title == "ログ基盤の整理" })
+        #expect(view.childrenFrom == "rex")
+        #expect(view.childrenError.isEmpty)
+        #expect(!view.linkedChildren.isEmpty)
+        let child = try #require(view.children.first)
+        #expect(child.name == "beta-logger")
+        #expect(child.status == "working")
+        #expect(child.statusMS == 1_794_441_480_000)
+        let rex = try #require(child.rex)
+        #expect(rex.session == "beta")
+        #expect(rex.tab == "beta-logger")
+        #expect(rex.block == "block:l")
+        #expect(rex.capture == "rex capture -s beta -w beta-logger --trim")
+        #expect(r.unlinked.contains { $0.rex?.tab == "beta-forgot" })
+        #expect(r.rexError.isEmpty)
+
+        let b = try decode(BoardResponse.self, "board")
+        let card = try #require(b.cards.first { $0.org == "beta" && $0.title == "ログ基盤の整理" })
+        let boardChild = try #require(card.children.first)
+        #expect(boardChild.name == "beta-logger")
+        #expect(boardChild.statusAt != nil)
+        #expect(boardChild.statusAt == Date(timeIntervalSince1970: 1_794_441_480))
+        #expect(b.cards.contains { $0.dropped })
+        #expect(card.waiting.contains { $0.snoozed })
+    }
+
+    @Test func rexErrorScene() throws {
+        let r = try decode(RequestsResponse.self, "requests_rex_error")
+        #expect(r.rexError == "サーバーにつながらない")
+        let view = try #require(r.requests.first)
+        #expect(view.childrenFrom == "rex")
+        #expect(view.childrenError == "Rex から読めない: サーバーにつながらない")
+        #expect(!view.linkedChildren.isEmpty)
+        #expect(view.children.isEmpty)
+
+        let b = try decode(BoardResponse.self, "board_rex_error")
+        #expect(b.childErrors["beta"]?.contains("サーバーにつながらない") == true)
+        let card = try #require(b.cards.first)
+        #expect(card.request?.childrenError == "Rex から読めない: サーバーにつながらない")
+    }
+
     @Test func errorGoldenStatus() throws {
         #expect(try Golden.status("error_403_token") == 403)
         #expect(try Golden.status("error_404_queue") == 404)

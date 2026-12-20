@@ -136,6 +136,82 @@
         "view_label": "あなたの番"
       },
       {
+        "children": [
+          {
+            "address": "block:l",
+            "agent": "claude-code",
+            "name": "beta-logger",
+            "rex": {
+              "block": "block:l",
+              "capture": "rex capture -s beta -w beta-logger --trim",
+              "session": "beta",
+              "started_at": "2026-11-12T08:47:00+09:00",
+              "tab": "beta-logger"
+            },
+            "state": "live",
+            "status": "working",
+            "status_ms": 1794441480000
+          }
+        ],
+        "children_from": "rex",
+        "created_at": "2026-11-12T08:47:00+09:00",
+        "id": "20261112-0847-01",
+        "items": [
+          "20261112-0820-api-01"
+        ],
+        "linked_children": [
+          {
+            "block": "block:l",
+            "name": "beta-logger",
+            "started_at": "2026-11-12T08:47:00+09:00"
+          }
+        ],
+        "linked_items": [
+          {
+            "area": "api",
+            "created_at": "2026-11-12T08:20:00+09:00",
+            "from": "beta-lead",
+            "id": "20261112-0820-api-01",
+            "org": "beta",
+            "priority": "P3",
+            "snooze_until": "2026-11-12T12:00:00+09:00",
+            "status": "open",
+            "title": "古い API キーを整理する",
+            "turn": "user",
+            "type": "idea"
+          }
+        ],
+        "org": "beta",
+        "state": "working",
+        "summary": "ログの形式をそろえる",
+        "timeline": [
+          {
+            "at": "2026-11-12T08:58:00+09:00",
+            "kind": "child",
+            "text": "working",
+            "who": "beta-logger"
+          },
+          {
+            "at": "2026-11-12T08:47:00+09:00",
+            "kind": "created",
+            "text": "依頼を作った: ログ基盤の整理"
+          },
+          {
+            "at": "2026-11-12T08:20:00+09:00",
+            "item": "20261112-0820-api-01",
+            "kind": "item",
+            "ref": "古い API キーを整理する",
+            "text": "P3 idea を出した",
+            "who": "beta-lead"
+          }
+        ],
+        "title": "ログ基盤の整理",
+        "updated_at": "2026-11-12T08:47:00+09:00",
+        "user_turn": 1,
+        "view": "your-turn",
+        "view_label": "あなたの番"
+      },
+      {
         "children": [],
         "children_from": "hc",
         "created_at": "2026-11-12T08:50:00+09:00",
@@ -193,6 +269,20 @@
         "state": "live",
         "status": "done",
         "title": "付け忘れ"
+      },
+      {
+        "address": "block:f",
+        "agent": "claude-code",
+        "name": "beta-forgot",
+        "rex": {
+          "block": "block:f",
+          "capture": "rex capture -s beta -w beta-forgot --trim",
+          "session": "beta",
+          "tab": "beta-forgot"
+        },
+        "state": "live",
+        "status": "done",
+        "status_ms": 1794441480000
       }
     ]
   },
