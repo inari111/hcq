@@ -95,6 +95,16 @@ private struct Harness {
         await wired.model.connected(wired.stub, generation: 1)
         #expect(asked.value == [nil, "acme"])
         #expect(wired.model.org == "acme")
+
+        // 最初の一覧を読めなかったときは、org の一覧が分からないので戻さない。次に読めた回で戻す
+        let retried = Harness(saved: ["lastOrg": "acme"])
+        defer { retried.cleanUp() }
+        retried.stub.itemsHandler = { _, _ in .failure(.transport("まだ起動中")) }
+        await retried.model.connected(retried.stub, generation: 1)
+        #expect(retried.model.org == nil)
+        retried.stub.itemsHandler = { _, _ in .success(makeItemsResponse(jsons: [], orgs: ["acme"])) }
+        await retried.model.tick(second: 3)
+        #expect(retried.model.org == "acme")
     }
 
     @Test func connectedReloadsWithNewGeneration() async {
@@ -122,6 +132,24 @@ private struct Harness {
         await slow.value
         #expect(h.model.queue.items.map(\.id) == ["new"])
         #expect(h.model.queue.detail?.key.id == "new")
+    }
+
+    // 設計 6.6 節: 起動し直したら、新しいプロセスで詳細を読み直すまで、項目への操作を受け付けない
+    @Test func reconnectDropsOldDetail() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        await h.model.connected(h.stub, generation: 1)
+        #expect(h.model.queue.detail?.key.id == "i1")
+        h.model.disconnected()
+        #expect(h.model.queue.detail == nil)
+        #expect(h.model.queue.api == nil)
+
+        let next = StubAPI()
+        next.itemsHandler = { _, _ in .success(makeItemsResponse(jsons: [makeItemJSON(org: "acme", id: "i1")], orgs: ["acme"])) }
+        next.itemHandler = { key in .success(makeDetail(org: key.org, id: key.id)) }
+        await h.model.connected(next, generation: 2)
+        #expect(next.count("item") == 1)
+        #expect(h.model.queue.detailMatchesSelection)
     }
 
     // 設計 7.2 節: 403 は token か Origin の誤り。hcq serve を起動し直す案内を出す

@@ -68,8 +68,10 @@ public final class AppModel {
     }
 
     /// つながりが切れた。止まったプロセスに読みに行き、3 秒ごとに失敗を出すのを防ぐ。
+    /// 前のプロセスで読んだ詳細も捨てる。つながり直して読み直すまで、項目への操作を受け付けないため（設計 6.6）。
     public func disconnected() {
         queue.api = nil
+        queue.forgetDetail()
     }
 
     /// 前回の org を、サーバーが返した org の一覧に当てる。無ければ all。綴りだけ違うなら、一覧の綴りにする。
@@ -84,9 +86,9 @@ public final class AppModel {
 
     /// 1 秒ごとに呼ぶ。見えていないとき、つながっていないときは読まない（設計 8.7）。
     public func tick(second: Int) async {
-        guard visible, !stopped, queue.api != nil else { return }
+        guard visible, queue.api != nil else { return }
         let due = PollPlan.due(at: second, view: view)
-        if due.contains(.items) { await queue.loadList(scope: scope) }
+        if due.contains(.items) { await loadList() }
         // 段階 3、4 で、requests・plans・board を足す
     }
 
@@ -99,8 +101,15 @@ public final class AppModel {
 
     /// 起動したとき、つながり直したとき、org を変えたときは、全部を読む（app.js:95-105、設計 8.7）。
     private func loadAll() async {
-        await queue.loadList(scope: scope)
+        await loadList()
         // 段階 3、4 で、requests・plans・board を足す
+    }
+
+    /// 終了の途中は読まない（設計 6.5）。
+    private func loadList() async {
+        guard !stopped else { return }
+        await queue.loadList(scope: scope)
+        // 一覧を初めて読めたら、前回の org に戻す。最初の読み込みが失敗しても、次に読めた回で戻す
         guard savedOrg != nil, queue.listLoaded else { return }
         restoreSaved(orgs: queue.orgs)
         if org != nil { await loadAll() }
@@ -141,7 +150,7 @@ public final class AppModel {
         view = next
         queue.comment.leave() // app.js:553
         defaults.set(next.rawValue, forKey: Self.lastViewKey)
-        if next == .queue { await queue.loadList(scope: scope) }
+        if next == .queue { await loadList() }
     }
 
     /// 表示を順に切り替える（app.js:565-568）。
@@ -155,7 +164,7 @@ public final class AppModel {
     public func toggleShowAll() async {
         guard view == .queue else { return }
         queue.showAll.toggle()
-        await queue.loadList(scope: scope)
+        await loadList()
     }
 
     /// 一覧の並べ方（org 別 / 優先度順。app.js:191-199）。

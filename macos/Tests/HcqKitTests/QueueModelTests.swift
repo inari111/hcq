@@ -81,7 +81,7 @@ private struct Harness {
         await h.model.detailTask?.value
         #expect(h.model.detail?.key == k2)
         h.model.drafts[k2] = "  理由 \n"
-        h.listIDs.value = ["i1", "i3"] // i2 が消えた一覧。先頭の i1 ではなく、回答前の並びの次の i3 になる（R23）
+        h.listIDs.value = ["i1", "i3"] // i2 が消えた一覧。先頭の i1 ではなく、回答前の並びの次の i3 になる（app.js:423-427）
         let listsBefore = h.stub.count("items"), detailsBefore = h.stub.count("item")
         await h.model.answer(action: "approve", choice: nil)
         #expect(sent.value == ["i2", "approve", "-", "理由", "2"])
@@ -183,7 +183,7 @@ private struct Harness {
         #expect(h.model.items.count == 1)
     }
 
-    // 決定 5 の追加の確かめ
+    // 読んでいるあいだに選び直したら、前の項目の詳細を捨てる（設計 8.4）
     @Test func detailForUnselectedItemIsDropped() async {
         let h = Harness()
         let gate = TestGate()
@@ -277,7 +277,7 @@ private struct Harness {
         #expect(target.value == "i1")
     }
 
-    // 修正 1: POST の後の読み直しが失敗しても、結果の文を消さない（R25）
+    // POST の後の読み直しが失敗しても、結果の文を消さない（設計 7.1）
     @Test func unknownResultToastSurvivesFailedReload() async {
         let h = Harness()
         h.stub.answerHandler = { _, _, _, _, _ in .failure(.unknownResult) }
@@ -296,7 +296,7 @@ private struct Harness {
         #expect(h.toasts.message == "1 時間後回しにした")
     }
 
-    // 修正 2: 続けて選び直しても、詳細を空にせず、偽のエラーを出さない
+    // 続けて選び直しても、詳細を空にせず、偽のエラーを出さない
     @Test func secondSelectBeforeFirstLoadStarts() async {
         let h = Harness(listItems: ["i1", "i2", "i3"])
         // APIClient と同じく、キャンセルされた Task の GET は失敗にする
@@ -330,7 +330,7 @@ private struct Harness {
         #expect(h.toasts.message == nil)
     }
 
-    // 修正 3: 守りの行を外したら落ちる確かめ
+    // 守りの行を外したら落ちる確かめ
     @Test func failedDetailLoadStillReloadsLater() async {
         let h = Harness()
         h.stub.itemHandler = { _ in .failure(.transport("切れた")) }

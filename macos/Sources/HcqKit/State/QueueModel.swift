@@ -48,7 +48,7 @@ public final class QueueModel {
 
     // MARK: 読み込み
 
-    /// `toastFailures` が false のときは、読めなかったことを出さない。POST の後の読み直しが、POST の結果の文を消さないため（R25）。
+    /// `toastFailures` が false のときは、読めなかったことを出さない。POST の後の読み直しが、POST の結果の文を消さないため（設計 7.1）。
     public func loadList(scope: LoadGate.Scope, toastFailures: Bool = true) async {
         guard let api, let ticket = gate.begin(.items, scope: scope) else { return }
         let result: Result<ItemsResponse, APIError>
@@ -125,6 +125,12 @@ public final class QueueModel {
             if toastFailures { toasts.show(message(e)) }
             if case .notFound = e, reloadListOnNotFound { await loadList(scope: currentScope(), toastFailures: toastFailures) }
         }
+    }
+
+    /// つながりが切れたときに呼ぶ。前のプロセスで読んだ詳細には、操作を受け付けない。
+    /// 新しいプロセスで読み直した詳細が出るまで、項目へのキーは効かない（設計 6.6）。
+    public func forgetDetail() {
+        setDetail(nil)
     }
 
     private func setDetail(_ d: ItemDetail?) {
