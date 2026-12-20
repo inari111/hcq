@@ -9,18 +9,14 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 	"unicode/utf8"
 
 	"github.com/inari111/hcq/internal/deliver"
 	"github.com/inari111/hcq/internal/queue"
 	"github.com/inari111/hcq/internal/tui"
-	"github.com/inari111/hcq/internal/web"
 )
 
 const usage = `hcq - 判断キュー
@@ -34,7 +30,7 @@ const usage = `hcq - 判断キュー
   hcq redeliver  届いていない回答・打ち返しを送り直す（hcq redeliver [<id>]）。Rex で動く org では、待ち受けがもう一度知らせるように戻す
   hcq reply   打ち返しに返事をする（AI が使う。hcq reply <id> --message 文 [--summary / --option / --recommend / --body-file]）
   hcq tui     ターミナルの画面を開く。org の指定が無ければ全 org（all）から始める（--layout auto|wide|column、--plans でプランの区画も出す）
-  hcq serve   ブラウザの画面を 127.0.0.1 で開く（--port N / --no-open）。org の扱いは tui と同じ
+  hcq serve   ブラウザの画面を 127.0.0.1 で開く（--port N / --no-open / --app）。--app は Mac アプリ用で、標準出力に ready の JSON を 1 行出し、標準入力が閉じたら止まる。org の扱いは tui と同じ
   hcq plan    プランの TODO を一覧する・決まりの外のプランを登録する（hcq plan -h）
   hcq req     進行中の依頼を記録する・一覧する（hcq req -h）
   hcq wait    司令塔に知らせるものが出るまで待つ。Rex で動く org の司令塔が hook から起動する（hcq wait -h）
@@ -531,35 +527,4 @@ func (w *where) viewer() (*deliver.Service, string, error) {
 		return nil, "", err
 	}
 	return &deliver.Service{Queues: reg, Sender: deliver.HC{}}, org, nil
-}
-
-func cmdServe(args []string) error {
-	fs, w := newFlags("serve")
-	port := fs.Int("port", 0, "ポート（0 なら空いているポート）")
-	noOpen := fs.Bool("no-open", false, "ブラウザを開かない")
-	if _, err := parse(fs, args); err != nil {
-		return err
-	}
-	svc, org, err := w.viewer()
-	if err != nil {
-		return err
-	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	src, err := viewSource(svc.Queues)
-	if err != nil {
-		return err
-	}
-	return web.ListenAndServe(ctx, svc, src, *port, org, func(s *web.Server) {
-		where := svc.Queues.Root
-		if svc.Queues.Dir != "" {
-			where = svc.Queues.Dir
-		}
-		fmt.Printf("hcq: %s で開いています（キュー: %s）\n", s.URL(), where)
-		if !*noOpen {
-			if err := exec.Command("open", s.URL()).Start(); err != nil {
-				fmt.Fprintln(os.Stderr, "hcq: ブラウザを開けない（上の URL を開く）:", err)
-			}
-		}
-	})
 }

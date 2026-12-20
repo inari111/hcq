@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net"
 	"net/http"
@@ -52,6 +53,9 @@ func (s *Server) WithSource(src *overview.Source) *Server {
 }
 
 func (s *Server) Token() string { return s.token }
+
+// Port は待ち受けているポート
+func (s *Server) Port() int { return s.port }
 
 func (s *Server) URL() string {
 	u := "http://127.0.0.1:" + strconv.Itoa(s.port) + "/?token=" + s.token
@@ -319,6 +323,9 @@ func (s *Server) redeliver(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, it)
 }
 
+// ErrShutdownTimeout は、止める期限までに配達の結果を書き終えられなかったことを表す
+var ErrShutdownTimeout = errors.New("web: 期限までに止められなかった")
+
 // ListenAndServe は 127.0.0.1 の空いているポート（port が 0 のとき）で待ち受ける
 func ListenAndServe(ctx context.Context, svc *deliver.Service, src *overview.Source, port int, org string, ready func(*Server)) error {
 	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
@@ -332,14 +339,16 @@ func ListenAndServe(ctx context.Context, svc *deliver.Service, src *overview.Sou
 	}
 	s.WithSource(src)
 	srv := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second}
-	stopped := make(chan struct{})
+	stopped := make(chan error, 1)
 	go func() {
 		defer close(stopped)
 		<-ctx.Done()
 		// 送っている途中の配達があれば、結果を書き終えるまで待つ。先に戻るとプロセスが終わり、pending のまま残る
 		sctx, cancel := context.WithTimeout(context.Background(), queue.SendTimeout+5*time.Second)
 		defer cancel()
-		srv.Shutdown(sctx)
+		if err := srv.Shutdown(sctx); errors.Is(err, context.DeadlineExceeded) {
+			stopped <- fmt.Errorf("%w: %v", ErrShutdownTimeout, err)
+		}
 	}()
 	if ready != nil {
 		ready(s)
@@ -348,6 +357,5 @@ func ListenAndServe(ctx context.Context, svc *deliver.Service, src *overview.Sou
 		return err
 	}
 	// Serve は Shutdown を呼んだ時点で戻るので、Shutdown が終わるのを待つ
-	<-stopped
-	return nil
+	return <-stopped
 }
