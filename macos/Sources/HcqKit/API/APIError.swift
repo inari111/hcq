@@ -14,3 +14,19 @@ public enum APIError: Error, Equatable, Sendable {
     case transport(String)
     case decoding(String)
 }
+
+// localizedDescription が空の英文にならないよう、画面に出す日本語の文を持たせる
+extension APIError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .forbidden(let m): "token か Origin が合わない（403）: \(m)"
+        case .notFound(let m): "見つからない（404）: \(m)"
+        case .conflict(let m): "先に変わっていた（409）: \(m)"
+        case .badRequest(let m): "受け付けられなかった（400）: \(m)"
+        case .server(let status, let m): "サーバーのエラー（\(status)）: \(m)"
+        case .unknownResult: "応答が来なかったので、結果が分からない"
+        case .transport(let m): "つながらない: \(m)"
+        case .decoding(let m): "応答を読めなかった: \(m)"
+        }
+    }
+}
