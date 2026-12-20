@@ -44,7 +44,8 @@ public final class QueueModel {
 
     // MARK: 読み込み
 
-    public func loadList(scope: LoadGate.Scope) async {
+    /// `toastFailures` が false のときは、読めなかったことを出さない。POST の後の読み直しが、POST の結果の文を消さないため（R25）。
+    public func loadList(scope: LoadGate.Scope, toastFailures: Bool = true) async {
         guard let api, let ticket = gate.begin(.items, scope: scope) else { return }
         let result: Result<ItemsResponse, APIError>
         do throws(APIError) { result = .success(try await api.items(org: scope.org, all: scope.showAll)) }
@@ -60,10 +61,10 @@ public final class QueueModel {
                 toasts.show("org \(org) のキューが無いので all に戻した")
                 onOrgFallback?()
                 let next = currentScope()
-                if next != scope { await loadList(scope: next) }
+                if next != scope { await loadList(scope: next, toastFailures: toastFailures) }
                 return
             }
-            toasts.show("読み込めない: \(message(e))")
+            if toastFailures { toasts.show("読み込めない: \(message(e))") }
             return
         case .success(let d): data = d
         }
@@ -80,7 +81,7 @@ public final class QueueModel {
         }
         // 選んだままの項目も読み直す。AI が選択肢を差し替えたのに古い詳細が残ると、1〜9 が見ていない選択肢を送る（app.js:73）
         if selection != nil {
-            await loadDetail(scope: scope, reloadListOnNotFound: false)
+            await loadDetail(scope: scope, reloadListOnNotFound: false, toastFailures: toastFailures)
         } else {
             setDetail(nil)
         }
@@ -90,7 +91,6 @@ public final class QueueModel {
         guard selection != key else { return }
         selection = key
         comment.leave() // app.js:393
-        detailTask?.cancel()
         guard key != nil else { detailTask = nil; return }
         let scope = currentScope()
         detailTask = Task { await self.loadDetail(scope: scope) }
@@ -101,7 +101,7 @@ public final class QueueModel {
     }
 
     /// 一覧の読み込みの中から呼ぶときは、404 で一覧を読み直さない。直すと、一覧が項目を返し続けるあいだ、互いに呼び合う。
-    private func loadDetail(scope: LoadGate.Scope, reloadListOnNotFound: Bool) async {
+    private func loadDetail(scope: LoadGate.Scope, reloadListOnNotFound: Bool, toastFailures: Bool = true) async {
         guard let api, let key = selection, let ticket = gate.begin(.detail(key), scope: scope) else { return }
         let result: Result<ItemDetail, APIError>
         do throws(APIError) { result = .success(try await api.item(key)) }
@@ -115,8 +115,8 @@ public final class QueueModel {
             if next != detail { setDetail(next) }
         case .failure(let e):
             setDetail(nil)
-            toasts.show(message(e))
-            if case .notFound = e, reloadListOnNotFound { await loadList(scope: currentScope()) }
+            if toastFailures { toasts.show(message(e)) }
+            if case .notFound = e, reloadListOnNotFound { await loadList(scope: currentScope(), toastFailures: toastFailures) }
         }
     }
 
@@ -150,7 +150,7 @@ public final class QueueModel {
             selection = next
         }
         setDetail(nil)
-        await loadList(scope: currentScope())
+        await loadList(scope: currentScope(), toastFailures: false)
     }
 
     public func reply() async {
@@ -167,7 +167,7 @@ public final class QueueModel {
         default: toasts.show("AI に返した（項目は開いたまま）")
         }
         setDetail(nil)
-        await loadList(scope: currentScope())
+        await loadList(scope: currentScope(), toastFailures: false)
     }
 
     public func snooze() async {
@@ -175,7 +175,7 @@ public final class QueueModel {
         let key = d.key
         guard await post(key, { () async throws(APIError) in try await api.snooze(key, minutes: 60) }) != nil else { return }
         toasts.show("1 時間後回しにした")
-        await loadList(scope: currentScope())
+        await loadList(scope: currentScope(), toastFailures: false)
     }
 
     /// brain は、回答済みの項目でも切り替えられる（app.js:535）。
@@ -184,7 +184,7 @@ public final class QueueModel {
         let key = d.key
         guard let res = await post(key, { () async throws(APIError) in try await api.toggleBrain(key) }) else { return }
         toasts.show(res.brain ? "brain の印を付けた" : "brain の印を外した")
-        await loadList(scope: currentScope())
+        await loadList(scope: currentScope(), toastFailures: false)
     }
 
     public func redeliver() async {
@@ -199,7 +199,7 @@ public final class QueueModel {
         } else {
             toasts.show("まだ届かない: \(res.delivery?.error ?? "")")
         }
-        await loadList(scope: currentScope())
+        await loadList(scope: currentScope(), toastFailures: false)
     }
 
     public func copyText() -> String? {
@@ -241,7 +241,7 @@ public final class QueueModel {
             toasts.show(message(e))
             // 項目が無い（404）ときは、詳細を閉じる（設計 7.2）
             if case .notFound = e, detail?.key == key { setDetail(nil) }
-            await loadList(scope: currentScope())
+            await loadList(scope: currentScope(), toastFailures: false)
             return nil
         }
     }

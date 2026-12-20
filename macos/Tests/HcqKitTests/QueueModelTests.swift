@@ -70,23 +70,26 @@ private struct Harness {
     }
 
     @Test func answerSendsSeenAndDraft() async {
-        let h = Harness(thread: 2)
+        let h = Harness(thread: 2, listItems: ["i1", "i2", "i3"])
         let sent = Box<[String]>([])
         h.stub.answerHandler = { key, action, choice, comment, seen in
             sent.value = [key.id, action, choice ?? "-", comment, String(seen)]
             return .success(makeItem(id: key.id, status: "answered"))
         }
         await h.load()
-        h.model.drafts[k1] = "  理由 \n"
-        h.listIDs.value = ["i2"]
+        h.model.select(k2)
+        await h.model.detailTask?.value
+        #expect(h.model.detail?.key == k2)
+        h.model.drafts[k2] = "  理由 \n"
+        h.listIDs.value = ["i1", "i3"] // i2 が消えた一覧。先頭の i1 ではなく、回答前の並びの次の i3 になる（R23）
         let listsBefore = h.stub.count("items"), detailsBefore = h.stub.count("item")
         await h.model.answer(action: "approve", choice: nil)
-        #expect(sent.value == ["i1", "approve", "-", "理由", "2"])
-        #expect(h.model.drafts[k1] == nil)
+        #expect(sent.value == ["i2", "approve", "-", "理由", "2"])
+        #expect(h.model.drafts[k2] == nil)
         #expect(h.stub.count("items") == listsBefore + 1)
         #expect(h.stub.count("item") == detailsBefore + 1)
-        #expect(h.model.selection == k2)
-        #expect(h.model.detail?.key == k2)
+        #expect(h.model.selection == ItemKey(org: "alpha", id: "i3"))
+        #expect(h.model.detail?.key == ItemKey(org: "alpha", id: "i3"))
         #expect(h.toasts.message == "回答した: approve")
     }
 
@@ -105,11 +108,13 @@ private struct Harness {
 
     @Test func detail404ClosesDetail() async {
         let h = Harness()
+        await h.load()
+        #expect(h.model.detail?.key == k1) // 先に詳細を出しておく。無いと、nil の確かめが何も確かめない
         h.stub.itemHandler = { _ in .failure(.notFound("項目が無い")) }
-        h.model.selection = k1
+        let listsBefore = h.stub.count("items")
         await h.model.loadDetail(scope: scope())
         #expect(h.model.detail == nil)
-        #expect(h.stub.count("items") == 1)
+        #expect(h.stub.count("items") == listsBefore + 1)
     }
 
     @Test func unknownResultKeepsDraft() async {
@@ -270,5 +275,93 @@ private struct Harness {
         h.model.selection = k1
         await h.model.answer(action: "approve", choice: nil)
         #expect(target.value == "i1")
+    }
+
+    // 修正 1: POST の後の読み直しが失敗しても、結果の文を消さない（R25）
+    @Test func unknownResultToastSurvivesFailedReload() async {
+        let h = Harness()
+        h.stub.answerHandler = { _, _, _, _, _ in .failure(.unknownResult) }
+        await h.load()
+        h.stub.itemsHandler = { _, _ in .failure(.transport("接続できない")) }
+        await h.model.answer(action: "approve", choice: nil)
+        #expect(h.toasts.message?.contains("結果が分からない") == true)
+    }
+
+    @Test func successToastSurvivesFailedReload() async {
+        let h = Harness()
+        h.stub.snoozeHandler = { key, _ in .success(makeItem(id: key.id)) }
+        await h.load()
+        h.stub.itemsHandler = { _, _ in .failure(.transport("接続できない")) }
+        await h.model.snooze()
+        #expect(h.toasts.message == "1 時間後回しにした")
+    }
+
+    // 修正 2: 続けて選び直しても、詳細を空にせず、偽のエラーを出さない
+    @Test func secondSelectBeforeFirstLoadStarts() async {
+        let h = Harness(listItems: ["i1", "i2", "i3"])
+        // APIClient と同じく、キャンセルされた Task の GET は失敗にする
+        h.stub.itemHandler = { key in
+            Task.isCancelled ? .failure(.transport("cancelled")) : .success(makeDetail(id: key.id))
+        }
+        await h.load()
+        let k3 = ItemKey(org: "alpha", id: "i3")
+        h.model.select(k2)
+        let first = h.model.detailTask
+        h.model.select(k3)
+        // 2 つ目の Task は、1 つ目が送り中なら何もせず終わるので、両方を待つ
+        await first?.value
+        await h.model.detailTask?.value
+        #expect(h.model.detail?.key == k3)
+        #expect(h.toasts.message == nil)
+    }
+
+    @Test func selectABAEndsOnA() async {
+        let h = Harness()
+        h.stub.itemHandler = { key in
+            Task.isCancelled ? .failure(.transport("cancelled")) : .success(makeDetail(id: key.id))
+        }
+        await h.load()
+        h.model.select(k2)
+        let first = h.model.detailTask
+        h.model.select(k1)
+        await first?.value
+        await h.model.detailTask?.value
+        #expect(h.model.detail?.key == k1)
+        #expect(h.toasts.message == nil)
+    }
+
+    // 修正 3: 守りの行を外したら落ちる確かめ
+    @Test func failedDetailLoadStillReloadsLater() async {
+        let h = Harness()
+        h.stub.itemHandler = { _ in .failure(.transport("切れた")) }
+        h.model.selection = k1
+        await h.model.loadDetail(scope: scope())
+        h.stub.itemHandler = { key in .success(makeDetail(id: key.id)) }
+        await h.model.loadDetail(scope: scope())
+        #expect(h.model.detail?.key == k1)
+    }
+
+    @Test func detailGetInFlightWhenPostStartsIsDropped() async {
+        let h = Harness()
+        await h.load()
+        let hold = TestGate(), gate = TestGate()
+        let first = Box(true)
+        h.stub.itemHandler = { key in
+            let isStale = first.value
+            first.value = false
+            if isStale { await hold.wait(); return .success(makeDetail(id: key.id, extra: ["title": "古い"])) }
+            return .success(makeDetail(id: key.id))
+        }
+        h.stub.snoozeHandler = { key, _ in await gate.wait(); return .success(makeItem(id: key.id)) }
+        let get = Task { await h.model.loadDetail(scope: scope()) }
+        for _ in 0..<1000 where h.stub.count("item") < 2 { await Task.yield() }
+        let post = Task { await h.model.snooze() }
+        for _ in 0..<1000 where h.stub.count("snooze") == 0 { await Task.yield() }
+        // POST を送っている間に、POST の前に始めた GET が返る。使うと、古い中身が出る
+        await hold.open()
+        await get.value
+        #expect(h.model.detail?.item.title != "古い")
+        await gate.open()
+        await post.value
     }
 }
