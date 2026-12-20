@@ -7,6 +7,6 @@ let package = Package(
     targets: [
         .target(name: "HcqKit"),
         .executableTarget(name: "HcqApp", dependencies: ["HcqKit"]),
-        .testTarget(name: "HcqKitTests", dependencies: ["HcqKit"]),
+        .testTarget(name: "HcqKitTests", dependencies: ["HcqKit"], resources: [.copy("Fixtures")]),
     ]
 )

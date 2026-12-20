@@ -1,0 +1,43 @@
+import Foundation
+import Testing
+@testable import HcqKit
+
+struct ShellEnvironmentTests {
+    @Test func skipsNoiseBeforeMarker() async throws {
+        let env = try await ShellEnvironment.capture(
+            executable: URL(fileURLWithPath: "/bin/sh"),
+            arguments: ["-c", #"echo noise; printf "\0HCQ-ENV\0"; printf "A=1\0B=x=y\0""#],
+            base: [:], timeout: .seconds(5))
+        #expect(env == ["A": "1", "B": "x=y"])
+    }
+
+    @Test func parseWithoutMarkerIsNil() {
+        #expect(ShellEnvironment.parse(Data("A=1\0".utf8)) == nil)
+    }
+
+    @Test func captureTimesOut() async throws {
+        // 孫プロセスが pipe を握り続けても timeout で戻れることを確かめるため、sleep を子にする
+        let pidFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hcq-capture-\(UUID().uuidString).pid")
+        defer { try? FileManager.default.removeItem(at: pidFile) }
+        let started = ContinuousClock.now
+        await #expect(throws: (any Error).self) {
+            _ = try await ShellEnvironment.capture(
+                executable: URL(fileURLWithPath: "/bin/sh"),
+                arguments: ["-c", "echo $$ > '\(pidFile.path)'; exec sleep 30"],
+                base: [:], timeout: .seconds(1))
+        }
+        #expect(ContinuousClock.now - started < .seconds(2))
+        let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    }
+
+    @Test func prepareRemovesHcqOrg() {
+        let out = ShellEnvironment.prepare(["HCQ_ORG": "acme", "PATH": "/a"], overrides: ["PATH": "/b"])
+        #expect(out == ["PATH": "/b"])
+    }
+
+    @Test func zshArgumentsAreLoginInteractive() {
+        #expect(ShellEnvironment.zshArguments == ["-l", "-i", "-c", #"printf "\0HCQ-ENV\0"; env -0"#])
+    }
+}
