@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 @testable import HcqKit
 
 @MainActor
@@ -126,6 +127,51 @@ struct ServeProcessTests {
         guard case .connected(let c) = p.state else { Issue.record("state = \(p.state)"); return }
         #expect(c.generation == 2)
         await p.stop()
+    }
+
+    @Test func exitDuringHealthCheckIsNotConnected() async throws {
+        let checking = OSAllocatedUnfairLock(initialState: false)
+        let p = ServeProcess(settings: ServeSettings(hcqPath: try fixture("fake-hcq-ready-exit"), environmentOverrides: [:]),
+                             healthCheck: { _ in
+                                 checking.withLock { $0 = true }
+                                 try await Task.sleep(for: .milliseconds(500))
+                             })
+        let starting = Task { await p.start() }
+        #expect(await waitUntil(.seconds(5)) { checking.withLock { $0 } })
+        // メインアクターを塞ぎ、終了の通知を healthCheck の成功より先に処理させる
+        usleep(1_200_000)
+        await starting.value
+        guard case .failed = p.state else { Issue.record("state = \(p.state)"); return }
+        try await Task.sleep(for: .milliseconds(500))
+        guard case .failed = p.state else { Issue.record("state = \(p.state)"); return }
+        #expect(p.generation == 1)
+    }
+
+    @Test func stopDuringEnvironmentReadLeavesNoChild() async throws {
+        let pidFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hcq-env-\(UUID().uuidString).pid")
+        defer { try? FileManager.default.removeItem(at: pidFile) }
+        let p = ServeProcess(settings: ServeSettings(hcqPath: nil, environmentOverrides: [:]), healthCheck: { _ in })
+        p.shellExecutable = URL(fileURLWithPath: "/bin/sh")
+        p.shellArguments = ["-c", "echo $$ > '\(pidFile.path)'; exec sleep 6"]
+        let starting = Task { await p.start() }
+        #expect(await waitUntil(.seconds(5)) { FileManager.default.fileExists(atPath: pidFile.path) })
+        try await Task.sleep(for: .milliseconds(100))
+        await p.stop()
+        await starting.value
+        #expect(p.state == .stopped)
+        let pid = try #require(Int32(String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
+        #expect(isGone(pid))
+    }
+
+    @Test func environmentReadFailureMessage() async throws {
+        let p = ServeProcess(settings: ServeSettings(hcqPath: nil, environmentOverrides: [:]), healthCheck: { _ in })
+        p.shellExecutable = URL(fileURLWithPath: "/bin/sh")
+        p.shellArguments = ["-c", "echo no-marker"]
+        await p.start()
+        guard case .failed(let msg) = p.state else { Issue.record("state = \(p.state)"); return }
+        #expect(msg.hasPrefix("hcq serve を起動できない: 環境変数を読めなかった"))
+        #expect(msg.contains("hcq のパス"))
     }
 
     @Test func connectionDescriptionsOmitToken() {

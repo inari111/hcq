@@ -41,6 +41,11 @@ public final class ServeProcess {
     @ObservationIgnored private var autoRestartsLeft = 0
     // stop() が来たら増やす。環境変数を読んでいる途中の起動を取り消すため
     @ObservationIgnored private var epoch = 0
+    // 環境変数を読んでいる最中の Task。stop() が止めて、シェルを残さないため
+    @ObservationIgnored private var envTask: Task<[String: String], Error>?
+    // テストが本物の zsh を呼ばずに済むよう、差し替えられる
+    @ObservationIgnored var shellExecutable = URL(fileURLWithPath: "/bin/zsh")
+    @ObservationIgnored var shellArguments = ShellEnvironment.zshArguments
 
     private static let stderrLimit = 50
     private static let failureTailLines = 5
@@ -76,6 +81,10 @@ public final class ServeProcess {
     public func stop() async {
         guard let run = current else {
             epoch += 1
+            if let task = envTask {
+                task.cancel()
+                _ = await task.result
+            }
             if state != .stopped { state = .stopped }
             return
         }
@@ -106,13 +115,20 @@ public final class ServeProcess {
             baseEnv = ProcessInfo.processInfo.environment
             executable = path
         } else {
-            do {
-                baseEnv = try await ShellEnvironment.capture(
-                    executable: URL(fileURLWithPath: "/bin/zsh"), arguments: ShellEnvironment.zshArguments,
+            let shell = shellExecutable, args = shellArguments
+            let task = Task {
+                try await ShellEnvironment.capture(
+                    executable: shell, arguments: args,
                     base: ProcessInfo.processInfo.environment, timeout: .seconds(10))
-            } catch {
-                guard epoch == launchEpoch else { return }
-                state = .failed("環境変数を読めなかった: \(error.localizedDescription)")
+            }
+            envTask = task
+            let result = await task.result
+            if envTask == task { envTask = nil }
+            guard epoch == launchEpoch else { return }
+            switch result {
+            case .success(let env): baseEnv = env
+            case .failure(let error):
+                state = .failed("hcq serve を起動できない: 環境変数を読めなかった: \(error.localizedDescription)（設定で hcq のパスを入れると、シェルを使わずに起動できる）")
                 return
             }
             let dirs = (baseEnv["PATH"] ?? "").split(separator: ":").map(String.init)
@@ -175,6 +191,8 @@ public final class ServeProcess {
     // MARK: 通知の処理
 
     private func handle(_ event: Event, _ run: Run) {
+        // 終わった run の遅れて届いた通知で、状態を書き換えない
+        if run.finished.isOpen { return }
         switch event {
         case .stdout(let line):
             guard run.phase == .waitingReady, let ready = ReadyLine.parse(line) else { return }
@@ -195,7 +213,7 @@ public final class ServeProcess {
             stderrTail.append(run.redact(line))
             if stderrTail.count > Self.stderrLimit { stderrTail.removeFirst(stderrTail.count - Self.stderrLimit) }
         case .healthOK:
-            guard case .checkingHealth(let conn) = run.phase else { return }
+            guard case .checkingHealth(let conn) = run.phase, !run.exited else { return }
             run.phase = .connected
             state = .connected(conn)
             run.settled.open()

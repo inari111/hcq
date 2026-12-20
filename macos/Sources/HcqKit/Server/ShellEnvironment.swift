@@ -22,7 +22,8 @@ public enum ShellEnvironment {
     /// シェルの設定が出す文字を捨てるため、印の後ろだけを環境変数として読む。
     public static let zshArguments: [String] = ["-l", "-i", "-c", #"printf "\0HCQ-ENV\0"; env -0"#]
 
-    private enum Event: Sendable { case exited, eof, timeout, cancelled }
+    private enum Event: Sendable, Equatable { case exited, eof, grace, timeout, cancelled }
+    private static let exitGrace: Duration = .milliseconds(500)
 
     public static func capture(executable: URL, arguments: [String], base: [String: String], timeout: Duration) async throws -> [String: String] {
         let process = Process()
@@ -61,24 +62,38 @@ public enum ShellEnvironment {
         }
         defer { timer.cancel(); out.fileHandleForReading.readabilityHandler = nil }
 
-        var exited = false, eof = false, timedOut = false, cancelled = false
-        await withTaskCancellationHandler {
+        // 呼び出し元が cancel されてもこのループが止まらないよう、別の Task で動かす。
+        // 止まると SIGKILL も回収も行われず、子が残る
+        let grace = exitGrace
+        let loop = Task { () -> (timedOut: Bool, cancelled: Bool) in
+            var exited = false, eof = false, timedOut = false, cancelled = false
             for await event in events {
                 switch event {
-                case .exited: exited = true
+                case .exited:
+                    exited = true
+                    // 孫プロセスが pipe を握っていると EOF が来ない。シェルが終わっていれば、読めた分を使う
+                    Task { try? await Task.sleep(for: grace); continuation.yield(.grace) }
                 case .eof: eof = true
+                case .grace: break
                 case .timeout, .cancelled:
-                    // 孫プロセスが pipe を握っていても戻れるよう、EOF は待たずに子を止める
-                    if !exited { kill(pid, SIGKILL) }
-                    if event == .timeout { timedOut = true } else { cancelled = true }
+                    if !exited {
+                        kill(pid, SIGKILL)
+                        if event == .timeout { timedOut = true } else { cancelled = true }
+                    } else if event == .cancelled {
+                        cancelled = true
+                    }
                 }
-                if (timedOut || cancelled) ? exited : (exited && eof) { break }
+                if exited && (eof || timedOut || cancelled || event == .grace || event == .timeout) { break }
             }
+            return (timedOut, cancelled)
+        }
+        let outcome = await withTaskCancellationHandler {
+            await loop.value
         } onCancel: {
             continuation.yield(.cancelled)
         }
-        if cancelled { throw CancellationError() }
-        if timedOut { throw ShellEnvironmentError.timedOut }
+        if outcome.cancelled { throw CancellationError() }
+        if outcome.timedOut { throw ShellEnvironmentError.timedOut }
         guard let env = parse(buffer.withLock { $0 }) else { throw ShellEnvironmentError.markerMissing }
         return env
     }
