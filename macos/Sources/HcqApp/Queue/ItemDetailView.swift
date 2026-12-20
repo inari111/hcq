@@ -1,7 +1,7 @@
 import HcqKit
 import SwiftUI
 
-/// 項目の詳細（app.js:257-347、設計 8.2）。並びは Web 版と同じ。
+/// 項目の詳細（app.js:260-347、設計 8.2）。並びは Web 版と同じ。
 /// 本文・summary・やり取りは、Markdown として描かず文字のまま出し、選んでコピーできるようにする（設計 8.2）。
 struct ItemDetailView: View {
     @Environment(AppEnvironment.self) private var env
@@ -92,7 +92,7 @@ private struct DetailContent: View {
         }
     }
 
-    /// やり取り（app.js:279-290）。
+    /// やり取り（app.js:281-291）。
     private func thread(_ it: Item) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("やり取り").font(.headline)
@@ -113,7 +113,7 @@ private struct DetailContent: View {
         .overlay(alignment: .leading) { Rectangle().fill(Tint.border).frame(width: 3) }
     }
 
-    /// 選択肢。番号は 1〜9 のキー（app.js:292-299）。
+    /// 選択肢。番号は 1〜9 のキー（app.js:293-300）。
     private func options(_ it: Item) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             ForEach(Array(it.options.enumerated()), id: \.offset) { i, o in
@@ -135,7 +135,7 @@ private struct DetailContent: View {
         }
     }
 
-    /// コマンド・文案（app.js:301）。
+    /// コマンド・文案（app.js:302）。
     private func copyBlock(_ text: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("コマンド・文案（y でコピー）").font(.headline)
@@ -147,7 +147,7 @@ private struct DetailContent: View {
         }
     }
 
-    /// 証跡（app.js:304-313）。
+    /// 証跡（app.js:305-314）。
     private func evidence(_ it: Item) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("証跡").font(.headline)
@@ -157,7 +157,7 @@ private struct DetailContent: View {
         }
     }
 
-    /// リンク。http と https で始まるものだけ押せる。ほかは文字のまま出す（app.js:315-322）。
+    /// リンク。http と https で始まるものだけ押せる。ほかは文字のまま出す（app.js:316-322）。
     private func links(_ links: [String]) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("リンク").font(.headline)

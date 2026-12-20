@@ -3,7 +3,7 @@ import Combine
 import HcqKit
 import SwiftUI
 
-/// 証跡 1 つ。画像と動画は画面に出し、どの証跡にも「ブラウザで開く」を置く（app.js:304-313、設計 8.6）。
+/// 証跡 1 つ。画像と動画は画面に出し、どの証跡にも「ブラウザで開く」を置く（app.js:305-314、設計 8.6）。
 /// URL には token が付く。読めなかった理由は出さない。理由の文に URL が入ると、token が画面に出るため。
 struct EvidenceView: View {
     let name: String

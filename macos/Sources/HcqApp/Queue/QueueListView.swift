@@ -1,7 +1,7 @@
 import HcqKit
 import SwiftUI
 
-/// キューの一覧。暗いサイドバーに、org 別か優先度順で並べる（app.js:201-236、設計 8.1）。
+/// キューの一覧。暗いサイドバーに、org 別か優先度順で並べる（app.js:201-238、設計 8.1）。
 struct QueueListView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(KeyRouter.self) private var router
@@ -139,7 +139,7 @@ struct QueueListView: View {
         .id(it.key)
     }
 
-    /// 届けの印の色（app.js:155-170）。未配達と未読は赤、配達済みは緑、知らせる前は薄い字。
+    /// 届けの印の色（app.js:155-167）。未配達と未読は赤、配達済みは緑、知らせる前は薄い字。
     private static func deliveryKind(_ it: Item) -> Tag.Kind {
         switch it.delivery?.state {
         case "undelivered": .warn
