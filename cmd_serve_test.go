@@ -74,7 +74,8 @@ func TestServeApp(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- run([]string{"serve", "--app"}) }()
 
-	line, err := bufio.NewReader(outR).ReadString('\n')
+	br := bufio.NewReader(outR)
+	line, err := br.ReadString('\n')
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,12 +110,15 @@ func TestServeApp(t *testing.T) {
 	}
 	outW.Close()
 	errW.Close()
-	rest, _ := io.ReadAll(outR)
+	rest, _ := io.ReadAll(br)
 	if len(rest) != 0 {
 		t.Errorf("標準出力に ready 以外がある: %q", rest)
 	}
 	errOut, _ := io.ReadAll(errR)
 	if !strings.Contains(string(errOut), "hcq: http://127.0.0.1:") {
 		t.Errorf("標準エラーに人が読む行が無い: %q", errOut)
+	}
+	if strings.Contains(string(errOut), ready.Token) {
+		t.Errorf("標準エラーに token が出ている: %q", errOut)
 	}
 }

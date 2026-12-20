@@ -28,6 +28,9 @@ func cmdServe(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// EOF で止めるときも、signal の登録は残す。stop を呼ぶと登録が外れ、配達の完了待ち中の SIGTERM でプロセスが落ちて pending が残る
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	src, err := viewSource(svc.Queues)
 	if err != nil {
 		return err
@@ -41,12 +44,12 @@ func cmdServe(args []string) error {
 			// 標準出力は親プロセスが読む ready の 1 行だけにする
 			if err := writeReady(os.Stdout, s.Port(), s.Token(), where); err != nil {
 				fmt.Fprintln(os.Stderr, "hcq: ready を書けない:", err)
-				stop()
+				cancel()
 				return
 			}
-			fmt.Fprintf(os.Stderr, "hcq: %s で開いています（キュー: %s）\n", s.URL(), where)
-			// signal.NotifyContext は 2 回目のシグナルを無視するので、SIGTERM と同じ stop で止める
-			go stopOnEOF(os.Stdin, stop)
+			// 標準エラーは親プロセスが画面に出すので、token を含む URL は出さない
+			fmt.Fprintf(os.Stderr, "hcq: http://127.0.0.1:%d で開いています（キュー: %s）\n", s.Port(), where)
+			go stopOnEOF(os.Stdin, cancel)
 			return
 		}
 		fmt.Printf("hcq: %s で開いています（キュー: %s）\n", s.URL(), where)
