@@ -143,7 +143,7 @@ private struct Harness {
         await h.model.snooze()
         #expect(h.stub.count("snooze") == 0)
         await gate.open()
-        await first.value
+        _ = await first.value
         #expect(h.model.busy.isEmpty)
     }
 

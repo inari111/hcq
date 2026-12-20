@@ -8,6 +8,8 @@ public final class QueueModel {
     public var currentScope: @MainActor () -> LoadGate.Scope
     /// 一覧が 404（その org にキューが無い）のとき、org を all に戻すのは app 側（設計 7.2）。
     public var onOrgFallback: (@MainActor () -> Void)?
+    /// どの経路でも 403 は token か Origin の誤り。つながりの不具合として、hcq serve を起動し直す案内は app 側が出す（設計 7.2）。
+    public var onForbidden: (@MainActor () -> Void)?
 
     public var grouped = true
     public var showAll = false
@@ -19,6 +21,8 @@ public final class QueueModel {
     public private(set) var waitStopped: [String] = []
     public private(set) var busy: Set<ItemKey> = []
     public private(set) var detail: ItemDetail?
+    /// 一覧を一度でも読めたか。読めていないあいだの空の orgs を、「org が無い」と取り違えないため。
+    public private(set) var listLoaded = false
 
     private var queueSource: [Item] = []
     private var gate = LoadGate()
@@ -56,6 +60,7 @@ public final class QueueModel {
         let data: ItemsResponse
         switch result {
         case .failure(let e):
+            reportForbidden(e)
             // 経路とステータスで分ける。org を指した一覧の 404 は、キューが無い（設計 7.2）
             if case .notFound = e, let org = scope.org, !org.isEmpty {
                 toasts.show("org \(org) のキューが無いので all に戻した")
@@ -70,6 +75,7 @@ public final class QueueModel {
         }
 
         queueSource = data.items
+        listLoaded = true
         orgs = data.orgs
         queueOrgs = data.queueOrgs
         waitStopped = data.waitStopped
@@ -114,6 +120,7 @@ public final class QueueModel {
             // 中身が同じなら置き換えない。置き換えると、書きかけのコメント欄と再生中の動画が初めに戻る（app.js:133）
             if next != detail { setDetail(next) }
         case .failure(let e):
+            reportForbidden(e)
             setDetail(nil)
             if toastFailures { toasts.show(message(e)) }
             if case .notFound = e, reloadListOnNotFound { await loadList(scope: currentScope(), toastFailures: toastFailures) }
@@ -127,9 +134,11 @@ public final class QueueModel {
 
     // MARK: 項目への操作
 
-    public func answer(action: String, choice: String?) async {
+    /// 回答できたら true。画面は、true のときだけコメント欄を出る（app.js:419）。
+    @discardableResult
+    public func answer(action: String, choice: String?) async -> Bool {
         // 対象は、画面に出ている詳細の (org, id)。選んでいるものではない（設計 8.4）
-        guard let api, let d = openDetail(), !busy.contains(d.key) else { return }
+        guard let api, let d = openDetail(), !busy.contains(d.key) else { return false }
         let key = d.key
         let text = (drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         // 回答の前の並び。回答で org の順番が変わっても、直前に見えていた次の項目へ進む（app.js:423-427）
@@ -138,7 +147,7 @@ public final class QueueModel {
         // seen は見ていた詳細のやり取りの件数。その後に AI が直していたら、サーバーが 409 で断る（app.js:414）
         guard let res = await post(key, { () async throws(APIError) in
             try await api.answer(key, action: action, choice: choice, comment: text, seen: d.item.thread.count)
-        }) else { return }
+        }) else { return false }
         drafts[key] = nil
         comment.leave() // app.js:419
         if res.delivery?.state == "undelivered" {
@@ -151,14 +160,17 @@ public final class QueueModel {
         }
         setDetail(nil)
         await loadList(scope: currentScope(), toastFailures: false)
+        return true
     }
 
-    public func reply() async {
-        guard let api, let d = openDetail(), !busy.contains(d.key) else { return }
+    /// 返せたら true。画面は、true のときだけコメント欄を出る。出ないと、続けて押した j などが欄に入る（app.js:452-453）。
+    @discardableResult
+    public func reply() async -> Bool {
+        guard let api, let d = openDetail(), !busy.contains(d.key) else { return false }
         let key = d.key
         let text = (drafts[key] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty { toasts.show("AI に返すコメントが空"); return }
-        guard let res = await post(key, { () async throws(APIError) in try await api.reply(key, comment: text) }) else { return }
+        if text.isEmpty { toasts.show("AI に返すコメントが空"); return false }
+        guard let res = await post(key, { () async throws(APIError) in try await api.reply(key, comment: text) }) else { return false }
         drafts[key] = nil
         comment.leave()
         switch res.delivery?.state {
@@ -168,6 +180,7 @@ public final class QueueModel {
         }
         setDetail(nil)
         await loadList(scope: currentScope(), toastFailures: false)
+        return true
     }
 
     public func snooze() async {
@@ -238,6 +251,7 @@ public final class QueueModel {
         case .success(let item):
             return item
         case .failure(let e):
+            reportForbidden(e)
             toasts.show(message(e))
             // 項目が無い（404）ときは、詳細を閉じる（設計 7.2）
             if case .notFound = e, detail?.key == key { setDetail(nil) }
@@ -247,4 +261,9 @@ public final class QueueModel {
     }
 
     private func message(_ e: APIError) -> String { e.errorDescription ?? "\(e)" }
+
+    /// 経路とステータスで分ける。エラーの文の中身では分けない（設計 7.2）。
+    private func reportForbidden(_ e: APIError) {
+        if case .forbidden = e { onForbidden?() }
+    }
 }
