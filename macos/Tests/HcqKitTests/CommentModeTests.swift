@@ -1,3 +1,4 @@
+import CoreGraphics
 import Testing
 @testable import HcqKit
 
@@ -76,5 +77,28 @@ import Testing
         var d = CommentController(mode: .reply)
         d.leave()
         #expect(d.mode == .none)
+    }
+
+    // 押しっぱなしの ⌘/Ctrl+Return と Esc は 1 回として扱う。最初の POST がすぐ失敗しても、続く repeat で送り直さない（設計 7.1）
+    @Test func repeatedReturnOrEscapeDoesNothing() {
+        for key in [CommentKey.commandReturn, .controlReturn, .escape] {
+            for mode in [CommentMode.none, .reject, .reply] {
+                var c = CommentController(mode: mode)
+                #expect(c.onKey(key, draft: "理由", negativeAction: "reject", isRepeat: true) == CommentEffect.none)
+                #expect(c.mode == mode)
+            }
+        }
+        // 押しっぱなしでない 1 回目は、今までどおり送る
+        var c = CommentController(mode: .reject)
+        #expect(c.onKey(.commandReturn, draft: "理由", negativeAction: "reject", isRepeat: false) == .answer(action: "reject"))
+    }
+
+    // 欄の外のクリックで欄を出る。欄の中のクリックと、欄にフォーカスが無いときのクリックでは出ない（設計 8.5）
+    @Test func clickOutsideFocusedFieldLeaves() {
+        let field = CGRect(x: 100, y: 20, width: 300, height: 96)
+        #expect(CommentController.clickLeavesField(fieldFocused: true, fieldFrame: field, click: CGPoint(x: 50, y: 300)))
+        #expect(CommentController.clickLeavesField(fieldFocused: true, fieldFrame: field, click: CGPoint(x: 410, y: 60)))
+        #expect(!CommentController.clickLeavesField(fieldFocused: true, fieldFrame: field, click: CGPoint(x: 200, y: 60)))
+        #expect(!CommentController.clickLeavesField(fieldFocused: false, fieldFrame: field, click: CGPoint(x: 50, y: 300)))
     }
 }

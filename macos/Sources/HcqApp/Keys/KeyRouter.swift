@@ -11,6 +11,7 @@ final class KeyRouter {
 
     @ObservationIgnored private weak var window: NSWindow?
     @ObservationIgnored private var monitor: Any?
+    @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var env: AppEnvironment?
     /// 今出しているコメント欄。項目が変わると、新しい欄に入れ替わる
     @ObservationIgnored weak var commentView: NSTextView?
@@ -24,11 +25,18 @@ final class KeyRouter {
             let consumed = MainActor.assumeIsolated { self?.handle(event) ?? false }
             return consumed ? nil : event
         }
+        // クリックは消費しない。押したボタンや行は、そのまま動く
+        mouseMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            MainActor.assumeIsolated { self?.mouseDown(event) }
+            return event
+        }
     }
 
     func detach() {
         if let monitor { NSEvent.removeMonitor(monitor) }
+        if let mouseMonitor { NSEvent.removeMonitor(mouseMonitor) }
         monitor = nil
+        mouseMonitor = nil
     }
 
     // MARK: キー
@@ -124,14 +132,14 @@ final class KeyRouter {
     }
 
     /// 送り先を決めるキー（r・m・c・「AI に返す」・クリック・欄の中の Esc と ⌘/Ctrl+Return）を、CommentController に通す。
-    func comment(_ key: CommentKey) {
+    func comment(_ key: CommentKey, isRepeat: Bool = false) {
         guard let queue = env?.app.queue, let shown = queue.detail, queue.detailMatchesSelection else {
             // 選び直して詳細が替わる途中でも、Esc で欄は出られるようにする
-            if key == .escape { leaveComment() }
+            if key == .escape, !isRepeat { leaveComment() }
             return
         }
         let draft = queue.drafts[shown.key] ?? ""
-        switch queue.comment.onKey(key, draft: draft, negativeAction: shown.negativeAction) {
+        switch queue.comment.onKey(key, draft: draft, negativeAction: shown.negativeAction, isRepeat: isRepeat) {
         case .focus:
             focusComment()
         case .answer(let action):
@@ -187,5 +195,18 @@ final class KeyRouter {
     func leaveComment() {
         guard let view = commentView, let window = view.window, window.firstResponder === view else { return }
         window.makeFirstResponder(nil)
+    }
+
+    /// 欄の外のクリックで欄を出る（設計 8.5）。SwiftUI の画面の多くはクリックでフォーカスを取らないので、
+    /// 放っておくと欄にフォーカスが残り、次に押した j や a が欄に入る。
+    private func mouseDown(_ event: NSEvent) {
+        guard let window, event.window === window, let view = commentView, view.window === window else { return }
+        // 枠とスクロールバーも欄に含める。欄の中のクリックは AppKit に任せる
+        let field = view.enclosingScrollView ?? view
+        let frame = field.convert(field.bounds, to: nil)
+        if CommentController.clickLeavesField(
+            fieldFocused: window.firstResponder === view, fieldFrame: frame, click: event.locationInWindow) {
+            leaveComment()
+        }
     }
 }

@@ -4,7 +4,6 @@ import SwiftUI
 /// キューの一覧。暗いサイドバーに、org 別か優先度順で並べる（app.js:201-238、設計 8.1）。
 struct QueueListView: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(KeyRouter.self) private var router
     /// 最後に選んだ行を見えるところまで動かしたときの条件。読み直しだけでは動かさないため（app.js:240-250）
     @State private var revealed: RevealKey?
 
@@ -131,8 +130,7 @@ struct QueueListView: View {
         .overlay(alignment: .bottom) { Rectangle().fill(Tint.border).frame(height: 1) }
         .contentShape(Rectangle())
         .onTapGesture {
-            // 行のクリックでコメント欄を出る。残ると、続けて押した j などが前の項目の欄に入る
-            router.leaveComment()
+            // コメント欄を出るのは、KeyRouter のクリックの監視がする（設計 8.5）。
             // 選び直しは QueueModel を通す。詳細の読み込みと、操作の対象の確かめが付いてくる（設計 8.4）
             app.queue.select(it.key)
         }

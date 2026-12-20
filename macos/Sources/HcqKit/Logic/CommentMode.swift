@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// ⌘+Return で何をするか（app.js:352-366）。none は、次の回答に付く下書きにする。
@@ -23,7 +24,10 @@ public struct CommentController: Equatable, Sendable {
 
     /// 送り先は、欄に入ったキーで決まる。戻さないと、あとで欄をクリックして書いた ⌘+Return が、
     /// 気づかずに差し戻しか AI への返事になる（app.js:352-366）。
-    public mutating func onKey(_ k: CommentKey, draft: String, negativeAction: String?) -> CommentEffect {
+    public mutating func onKey(_ k: CommentKey, draft: String, negativeAction: String?, isRepeat: Bool = false) -> CommentEffect {
+        // 押しっぱなしは 1 回として扱う。最初の POST がすぐ失敗して送り先が残っていても、
+        // 続く repeat で送り直さないため（設計 7.1）
+        if isRepeat { return .none }
         let hasDraft = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let negative = (negativeAction?.isEmpty ?? true) ? nil : negativeAction
         switch k {
@@ -58,4 +62,10 @@ public struct CommentController: Equatable, Sendable {
 
     /// 欄を出たとき（Esc、欄の外のクリック、項目や表示の切り替え）。書いた文は消さない。
     public mutating func leave() { mode = .none }
+
+    /// 欄にフォーカスがあり、欄の外をクリックしたら、欄を出る（設計 8.5）。
+    /// fieldFrame と click は、同じ座標（ウィンドウの座標）で渡す。
+    public static func clickLeavesField(fieldFocused: Bool, fieldFrame: CGRect, click: CGPoint) -> Bool {
+        fieldFocused && !fieldFrame.contains(click)
+    }
 }

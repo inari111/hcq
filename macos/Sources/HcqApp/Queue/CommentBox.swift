@@ -66,7 +66,7 @@ private struct CommentTextArea: NSViewRepresentable {
         view.string = text
         view.placeholder = placeholder
         view.delegate = context.coordinator
-        view.onCommand = { [weak router] key in router?.comment(key) }
+        view.onCommand = { [weak router] key, isRepeat in router?.comment(key, isRepeat: isRepeat) }
         view.onResign = { [weak router] in router?.commentLeft() }
         router.commentView = view
         return scroll
@@ -106,7 +106,7 @@ private struct CommentTextArea: NSViewRepresentable {
 /// Esc と ⌘/Ctrl+Return を、変換中でないときだけ受ける。変換中は入力の側に渡す（app.js:473-491）。
 private final class CommentTextView: NSTextView {
     var placeholder = "" { didSet { needsDisplay = true } }
-    var onCommand: ((CommentKey) -> Void)?
+    var onCommand: ((CommentKey, _ isRepeat: Bool) -> Void)?
     var onResign: (() -> Void)?
 
     override func keyDown(with event: NSEvent) {
@@ -117,12 +117,13 @@ private final class CommentTextView: NSTextView {
         }
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         let isReturn = event.keyCode == 36 || event.keyCode == 76
+        // 押しっぱなしの repeat も渡す。CommentController が 1 回目のあとを捨てる（設計 7.1）
         if event.keyCode == 53 {
-            onCommand?(.escape)
+            onCommand?(.escape, event.isARepeat)
         } else if isReturn, flags.contains(.command) {
-            onCommand?(.commandReturn)
+            onCommand?(.commandReturn, event.isARepeat)
         } else if isReturn, flags.contains(.control) {
-            onCommand?(.controlReturn)
+            onCommand?(.controlReturn, event.isARepeat)
         } else {
             super.keyDown(with: event)
         }
@@ -143,7 +144,7 @@ private final class CommentTextView: NSTextView {
         // 欄の中のクリックでは戻さない。Web 版も欄を出たときだけ戻す（app.js:384-388）
         if became, let event = NSApp.currentEvent, event.window === window,
            [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) {
-            onCommand?(.click)
+            onCommand?(.click, false)
         }
         return became
     }
