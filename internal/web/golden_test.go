@@ -226,6 +226,8 @@ func (g *goldenScene) cases() []goldenCase {
 		{file: "items_all.json", method: "GET", path: "/api/items?all=1", fix: fixItemsNow},
 		{file: "items_org.json", method: "GET", path: "/api/items?org=acme", fix: fixItemsNow},
 		{file: "item_detail.json", method: "GET", path: item(g.ids["decision"], "")},
+		// decision は primary_action が空なので、空でない詳細（user-action の done）も取る
+		{file: "item_detail_action.json", method: "GET", path: item(g.ids["snooze"], "")},
 		{file: "requests.json", method: "GET", path: "/api/requests"},
 		{file: "plans.json", method: "GET", path: "/api/plans?all=1"},
 		{file: "board.json", method: "GET", path: "/api/board"},
