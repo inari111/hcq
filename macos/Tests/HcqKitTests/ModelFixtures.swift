@@ -60,3 +60,13 @@ func makeDetail(
     if !negativeAction.isEmpty { j["negative_action"] = negativeAction }
     return decode(ItemDetail.self, j)
 }
+
+/// GET /api/items の応答を、最小の JSON から作る。
+func makeItemsResponse(
+    jsons: [[String: Any]], orgs: [String] = ["alpha"], queueOrgs: [String]? = nil, waitStopped: [String] = []
+) -> ItemsResponse {
+    decode(ItemsResponse.self, [
+        "items": jsons, "orgs": orgs, "queue_orgs": queueOrgs ?? orgs,
+        "wait_stopped": waitStopped, "now": "2026-11-12T09:00:00+09:00",
+    ])
+}
