@@ -164,6 +164,56 @@ struct ServeProcessTests {
         #expect(isGone(pid))
     }
 
+    @Test func staleLaunchEpochStartsNothing() async throws {
+        let pidFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hcq-stale-\(UUID().uuidString).pid")
+        defer { try? FileManager.default.removeItem(at: pidFile) }
+        let p = ServeProcess(settings: ServeSettings(hcqPath: nil, environmentOverrides: [:]), healthCheck: { _ in })
+        p.shellExecutable = URL(fileURLWithPath: "/bin/sh")
+        p.shellArguments = ["-c", "echo $$ > '\(pidFile.path)'; echo no-marker"]
+        // 現在の epoch（0）と違う epoch の launch は、シェルも hcq も起動しない
+        await p.launch(epoch: 99)
+        #expect(!FileManager.default.fileExists(atPath: pidFile.path))
+        #expect(p.generation == 0)
+    }
+
+    @Test func staleStopDoesNotOverwriteNewerStart() async throws {
+        let pidFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hcq-newer-\(UUID().uuidString).pid")
+        defer { try? FileManager.default.removeItem(at: pidFile) }
+        let p = ServeProcess(settings: ServeSettings(hcqPath: nil, environmentOverrides: [:]), healthCheck: { _ in })
+        p.shellExecutable = URL(fileURLWithPath: "/bin/sh")
+        p.shellArguments = ["-c", "echo $$ > '\(pidFile.path)'; exec sleep 6"]
+        let starting = Task { await p.start() }
+        #expect(await waitUntil(.seconds(5)) { FileManager.default.fileExists(atPath: pidFile.path) })
+        try await Task.sleep(for: .milliseconds(100))
+        // 環境変数の読み取り待ちの stop が 2 つ。片方は restart の中で、先に起き、新しい start を始める
+        let firstStop = Task { await p.stop() }
+        let restarting = Task { await p.restart() }
+        #expect(await waitUntil(.seconds(5)) { p.state == .starting })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(p.state == .starting)
+        await firstStop.value
+        #expect(p.state == .starting)
+        await p.stop()
+        await restarting.value
+        await starting.value
+        #expect(p.state == .stopped)
+    }
+
+    @Test func stopDuringRestartWins() async throws {
+        let p = try make("fake-hcq-ready")
+        await p.start()
+        let restarting = Task { await p.restart() }
+        let stopping = Task { await p.stop() }
+        await restarting.value
+        await stopping.value
+        #expect(p.state == .stopped)
+        #expect(p.generation == 1)
+        let pid = try #require(p.lastProcessIdentifier)
+        #expect(isGone(pid))
+    }
+
     @Test func environmentReadFailureMessage() async throws {
         let p = ServeProcess(settings: ServeSettings(hcqPath: nil, environmentOverrides: [:]), healthCheck: { _ in })
         p.shellExecutable = URL(fileURLWithPath: "/bin/sh")

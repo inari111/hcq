@@ -33,7 +33,8 @@ public final class ServeProcess {
     public private(set) var lastProcessIdentifier: Int32?
     public private(set) var lastExit: ExitInfo?
 
-    @ObservationIgnored private let settings: ServeSettings
+    // 設定の変更は、次の start / restart から効く
+    @ObservationIgnored public var settings: ServeSettings
     @ObservationIgnored private let healthCheck: @Sendable (Connection) async throws -> Void
     @ObservationIgnored private let startTimeout: Duration
     @ObservationIgnored private let stopDeadline: Duration
@@ -43,6 +44,9 @@ public final class ServeProcess {
     @ObservationIgnored private var epoch = 0
     // 環境変数を読んでいる最中の Task。stop() が止めて、シェルを残さないため
     @ObservationIgnored private var envTask: Task<[String: String], Error>?
+    // start() が進むたび / stop() が呼ばれるたびに増やす。割り込んだ操作に気づくため
+    @ObservationIgnored private var startCount = 0
+    @ObservationIgnored private var stopCount = 0
     // テストが本物の zsh を呼ばずに済むよう、差し替えられる
     @ObservationIgnored var shellExecutable = URL(fileURLWithPath: "/bin/zsh")
     @ObservationIgnored var shellArguments = ShellEnvironment.zshArguments
@@ -72,6 +76,7 @@ public final class ServeProcess {
         default: return
         }
         autoRestartsLeft = 1
+        startCount += 1
         state = .starting
         await launch(epoch: epoch)
     }
@@ -79,13 +84,16 @@ public final class ServeProcess {
     /// 標準入力を閉じ、プロセスが終わったのを確かめてから戻る。SIGTERM は送らない
     /// （止まり始めた `hcq serve` は、2 回目の SIGTERM に何もしないため）。
     public func stop() async {
+        stopCount += 1
         guard let run = current else {
             epoch += 1
+            let startsBefore = startCount
             if let task = envTask {
                 task.cancel()
                 _ = await task.result
             }
-            if state != .stopped { state = .stopped }
+            // 待っている間に新しい start が始まっていたら、その状態を上書きしない
+            if startCount == startsBefore && state != .stopped { state = .stopped }
             return
         }
         if !run.stopRequested {
@@ -102,13 +110,18 @@ public final class ServeProcess {
 
     /// 自動の再起動を挟まずに、止めてから起動し直す。
     public func restart() async {
+        let stopsBefore = stopCount
         await stop()
+        // 止めている間に別の stop が来ていたら、そちらを優先して起動し直さない
+        guard stopCount == stopsBefore + 1 else { return }
         await start()
     }
 
     // MARK: 起動
 
-    private func launch(epoch launchEpoch: Int) async {
+    func launch(epoch launchEpoch: Int) async {
+        // stop() より前に積まれた自動の再起動が、シェルも hcq も起動しないようにする
+        guard epoch == launchEpoch else { return }
         let baseEnv: [String: String]
         let executable: String
         if let path = settings.hcqPath, !path.isEmpty {
