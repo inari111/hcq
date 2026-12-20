@@ -23,6 +23,15 @@ public struct ReadyLine: Decodable, Equatable, Sendable {
         return ReadyLine(port: wire.port, token: wire.token, queue: wire.queue)
     }
 
+    /// event が hcq.ready で protocol が 1 以外のとき、その protocol を返す。
+    /// 版が合わないことを、10 秒待たずに伝えるために使う。
+    public static func unsupportedProtocol(in line: String) -> Int? {
+        struct Head: Decodable { let event: String; let `protocol`: Int }
+        guard let head = try? JSONDecoder().decode(Head.self, from: Data(line.utf8)),
+              head.event == "hcq.ready", head.protocol != 1 else { return nil }
+        return head.protocol
+    }
+
     // 正規表現の ^[0-9a-f]{32}$ と同じ。大文字や 32 桁でない token は、Go 側の形と違うので受けない
     private static func isValidToken(_ s: String) -> Bool {
         let bytes = Array(s.utf8)

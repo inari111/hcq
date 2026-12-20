@@ -122,6 +122,8 @@ public final class ServeProcess {
     func launch(epoch launchEpoch: Int) async {
         // stop() より前に積まれた自動の再起動が、シェルも hcq も起動しないようにする
         guard epoch == launchEpoch else { return }
+        // 前回の標準エラーが、今回の失敗の下に残らないようにする
+        stderrTail = []
         let baseEnv: [String: String]
         let executable: String
         if let path = settings.hcqPath, !path.isEmpty {
@@ -159,7 +161,6 @@ public final class ServeProcess {
         }
 
         generation += 1
-        stderrTail = []
         lastExit = nil
         let env = ShellEnvironment.prepare(baseEnv, overrides: settings.environmentOverrides)
 
@@ -208,7 +209,13 @@ public final class ServeProcess {
         if run.finished.isOpen { return }
         switch event {
         case .stdout(let line):
-            guard run.phase == .waitingReady, let ready = ReadyLine.parse(line) else { return }
+            guard run.phase == .waitingReady else { return }
+            guard let ready = ReadyLine.parse(line) else {
+                if let version = ReadyLine.unsupportedProtocol(in: line) {
+                    beginFailure(run, "hcq とアプリの版が合わない（ready の protocol が \(version)）")
+                }
+                return
+            }
             let conn = Connection(port: ready.port, token: ready.token, generation: run.generation)
             run.token = ready.token
             run.phase = .checkingHealth(conn)
@@ -289,7 +296,7 @@ public final class ServeProcess {
                 state = .failed(failureMessage("hcq serve が止まった (\(exitText))", prefix: false))
             }
         } else {
-            state = .failed(failureMessage("プロセスが ready の前に終了した (\(exitText))"))
+            state = .failed(failureMessage("プロセスが ready の前に終了した (\(exitText))（hcq が古いと --app を受け付けない。新しい hcq を入れてから「再起動」を押す）"))
         }
         run.settled.open()
         run.finished.open()

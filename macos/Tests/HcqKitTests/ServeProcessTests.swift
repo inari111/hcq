@@ -66,6 +66,50 @@ struct ServeProcessTests {
         #expect(p.generation == 2)
     }
 
+    @Test func oldHcqFailureHintsAtReplacing() async throws {
+        let p = try make("fake-hcq-old")
+        await p.start()
+        guard case .failed(let msg) = p.state else { Issue.record("state = \(p.state)"); return }
+        #expect(msg.hasPrefix("hcq serve を起動できない: "))
+        #expect(msg.contains("新しい hcq を入れてから"))
+        #expect(p.stderrTail.contains("hcq: flag provided but not defined: -app"))
+        #expect(p.stderrTail.contains("  -port int"))
+    }
+
+    @Test func retryDropsPreviousStderr() async throws {
+        let p = try make("fake-hcq-old")
+        await p.start()
+        #expect(p.stderrTail.contains("  -port int"))
+        p.settings = ServeSettings(hcqPath: try fixture("fake-hcq-ready"), environmentOverrides: [:])
+        await p.restart()
+        guard case .connected = p.state else { Issue.record("state = \(p.state)"); return }
+        #expect(!p.stderrTail.contains("  -port int"))
+        #expect(!p.stderrTail.contains("hcq: flag provided but not defined: -app"))
+        await p.stop()
+    }
+
+    @Test func retryThatFailsBeforeSpawnDropsPreviousStderr() async throws {
+        let p = try make("fake-hcq-old")
+        await p.start()
+        #expect(!p.stderrTail.isEmpty)
+        p.settings = ServeSettings(hcqPath: "/nonexistent/hcq", environmentOverrides: [:])
+        await p.restart()
+        guard case .failed(let msg) = p.state else { Issue.record("state = \(p.state)"); return }
+        #expect(msg.contains("hcq が見つからない"))
+        #expect(p.stderrTail.isEmpty)
+    }
+
+    @Test func protocolMismatchFailsImmediately() async throws {
+        let p = try make("fake-hcq-protocol2")
+        let started = ContinuousClock.now
+        await p.start()
+        #expect(ContinuousClock.now - started < .seconds(3))
+        guard case .failed(let msg) = p.state else { Issue.record("state = \(p.state)"); return }
+        #expect(msg.contains("hcq serve を起動できない: hcq とアプリの版が合わない（ready の protocol が 2）"))
+        let pid = try #require(p.lastProcessIdentifier)
+        #expect(isGone(pid))
+    }
+
     @Test func stopClosesStdin() async throws {
         let p = try make("fake-hcq-ready")
         await p.start()
