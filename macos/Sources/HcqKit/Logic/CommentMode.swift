@@ -1,0 +1,61 @@
+import Foundation
+
+/// ⌘+Return で何をするか（app.js:352-366）。none は、次の回答に付く下書きにする。
+public enum CommentMode: Equatable, Sendable { case none, reject, reply }
+
+public enum CommentKey: Equatable, Sendable {
+    case r, m, replyButton, c, click, commandReturn, controlReturn, escape
+}
+
+public enum CommentEffect: Equatable, Sendable {
+    case focus
+    case answer(action: String)
+    case reply
+    /// 欄を出て、下書きは残す。toast が true なら「コメントを下書きにした。次の回答に付く」を出す
+    case leaveKeepingDraft(toast: Bool)
+    case leave
+    case none
+}
+
+public struct CommentController: Equatable, Sendable {
+    public var mode: CommentMode
+    public init(mode: CommentMode = .none) { self.mode = mode }
+
+    /// 送り先は、欄に入ったキーで決まる。戻さないと、あとで欄をクリックして書いた ⌘+Return が、
+    /// 気づかずに差し戻しか AI への返事になる（app.js:352-366）。
+    public mutating func onKey(_ k: CommentKey, draft: String, negativeAction: String?) -> CommentEffect {
+        let hasDraft = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let negative = (negativeAction?.isEmpty ?? true) ? nil : negativeAction
+        switch k {
+        case .r:
+            // app.js:523-526。下書きがあればすぐ差し戻し、無ければ理由を書く欄に移る
+            guard let negative else { return .none }
+            if hasDraft { return .answer(action: negative) }
+            mode = .reject
+            return .focus
+        case .m, .replyButton:
+            // app.js:436-439。下書きがあればすぐ AI に返し、無ければ返事を書く欄に移る
+            if hasDraft { return .reply }
+            mode = .reply
+            return .focus
+        case .c:
+            mode = .none
+            return .focus
+        case .click:
+            mode = .none
+            return .none
+        case .escape:
+            leave()
+            return .leave
+        case .commandReturn, .controlReturn:
+            // app.js:481-490
+            if mode == .reject, let negative { return .answer(action: negative) }
+            if mode == .reply { return .reply }
+            leave()
+            return .leaveKeepingDraft(toast: hasDraft)
+        }
+    }
+
+    /// 欄を出たとき（Esc、欄の外のクリック、項目や表示の切り替え）。書いた文は消さない。
+    public mutating func leave() { mode = .none }
+}
