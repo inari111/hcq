@@ -10,10 +10,11 @@ private final class Box<T: Sendable>: @unchecked Sendable {
 }
 
 /// テストごとに別の UserDefaults の suite を使う。ふだんの設定（lastOrg など）を読み書きしないため。
+/// suite の名前を一時ディレクトリの絶対パスにする。名前だけの suite は ~/Library/Preferences に plist を残すため。
 @MainActor
 private struct Harness {
     let stub = StubAPI()
-    let suite = "hcq.AppModelTests.\(UUID().uuidString)"
+    let suite = FileManager.default.temporaryDirectory.appendingPathComponent("hcq-AppModelTests-\(UUID().uuidString)").path
     let defaults: UserDefaults
     let model: AppModel
 
@@ -25,7 +26,11 @@ private struct Harness {
         stub.itemHandler = { key in .success(makeDetail(org: key.org, id: key.id)) }
     }
 
-    func cleanUp() { defaults.removePersistentDomain(forName: suite) }
+    func cleanUp() {
+        defaults.removePersistentDomain(forName: suite)
+        // 中身を消しても、空の plist が一時ディレクトリに残るため
+        try? FileManager.default.removeItem(atPath: suite + ".plist")
+    }
 }
 
 @MainActor
@@ -172,6 +177,55 @@ private struct Harness {
         await h.model.queue.answer(action: "approve", choice: nil)
         #expect(next.count("answer") == 1)
         #expect(h.model.forbidden)
+    }
+
+    // 設計 6.5 節: 終了の途中は読み直さず、送っている途中の POST は切らずに応答を待つ
+    @Test func stopHaltsLoadsAndWaitsForPosts() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        await h.model.connected(h.stub, generation: 1)
+        // 止める前は、同じ秒で一覧を読む。読まないなら、下の確かめが何も確かめない
+        await h.model.tick(second: 3)
+        #expect(h.stub.count("items") == 2)
+
+        let gate = TestGate()
+        h.stub.answerHandler = { key, _, _, _, _ in
+            await gate.wait()
+            return .success(makeItem(org: key.org, id: key.id, status: "answered"))
+        }
+        let post = Task { await h.model.queue.answer(action: "approve", choice: nil) }
+        for _ in 0..<1000 where h.stub.count("answer") == 0 { await Task.yield() }
+
+        h.model.stop()
+        let waited = Box(false)
+        let wait = Task { await h.model.waitForPosts(); waited.value = true }
+        let before = h.stub.calls.count
+        await h.model.tick(second: 3)
+        await h.model.becameVisible()
+        #expect(h.stub.calls.count == before)
+        for _ in 0..<100 { await Task.yield() }
+        #expect(!waited.value)
+
+        await gate.open()
+        _ = await post.value
+        await wait.value
+        #expect(waited.value)
+        #expect(h.model.queue.busy.isEmpty)
+    }
+
+    // 「回答済み・後回しも表示」は、all を付けて読み直す（app.js:612-613）
+    @Test func toggleShowAllReloadsWithAll() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        await h.model.connected(h.stub, generation: 1)
+        let asked = Box<[Bool]>([])
+        h.stub.itemsHandler = { _, all in
+            asked.value.append(all)
+            return .success(makeItemsResponse(jsons: [makeItemJSON(org: "acme", id: "i1")], orgs: ["acme"]))
+        }
+        await h.model.toggleShowAll()
+        #expect(asked.value == [true])
+        #expect(h.model.queue.showAll)
     }
 
     // 一覧が 404（その org にキューが無い）なら、org を all に戻して読み直す（設計 7.2 節）

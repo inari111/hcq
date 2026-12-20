@@ -55,6 +55,9 @@ private struct CommentTextArea: NSViewRepresentable {
         view.isRichText = false
         view.allowsUndo = true
         view.drawsBackground = false
+        // 文字とカーソルの色を外観に合わせる。ダークモードで、暗い地に暗い文字にならないため
+        view.textColor = .textColor
+        view.insertionPointColor = .textColor
         view.font = .systemFont(ofSize: NSFont.systemFontSize + 1)
         view.textContainerInset = NSSize(width: 4, height: 6)
         // 引用符やダッシュを勝手に置き換えない。AI に渡すコマンドや識別子が変わるため
