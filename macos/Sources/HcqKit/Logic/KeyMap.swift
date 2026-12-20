@@ -68,10 +68,11 @@ public func keyAction(_ key: String, _ ctx: KeyContext) -> KeyAction? {
     let open = d.status == "open"
     if key.count == 1, let n = Int(key), (1...9).contains(n) {
         // app.js:518-519。選択肢が無い番号は何もしない
-        return d.type == "decision" && n <= d.options.count ? .choose(n) : nil
+        // answer() は open でない項目を断る（app.js:410）
+        return d.type == "decision" && open && n <= d.options.count ? .choose(n) : nil
     }
     switch key {
-    case "a": return d.primaryAction.isEmpty ? nil : .primary
+    case "a": return d.primaryAction.isEmpty || !open ? nil : .primary
     case "r": return !d.negativeAction.isEmpty && open ? .reject : nil
     case "c": return open ? .comment : nil
     case "m": return open ? .reply : nil

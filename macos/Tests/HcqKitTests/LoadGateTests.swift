@@ -85,6 +85,21 @@ import Testing
         #expect(began(&g, .items))
     }
 
+    @Test func differentScopeGetsNewTicket() throws {
+        var g = LoadGate()
+        var beta = scope
+        beta.org = "beta"
+        let old = try begun(&g, .items, scope)
+        let new = try begun(&g, .items, beta)
+        #expect(!canFinish(&g, old, beta))
+        #expect(canFinish(&g, new, beta))
+        // 同じ範囲で重ねて呼ぶと、今までどおり nil
+        let first = try begun(&g, .items, beta)
+        let second = g.begin(.items, scope: beta)
+        #expect(second == nil)
+        #expect(canFinish(&g, first, beta))
+    }
+
     @Test func differentResourcesDoNotBlockEachOther() {
         var g = LoadGate()
         #expect(began(&g, .items))

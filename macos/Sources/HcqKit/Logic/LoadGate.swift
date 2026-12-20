@@ -28,7 +28,7 @@ public struct LoadGate: Sendable {
     private enum Route: Hashable { case items, detail, requests, plans, board }
 
     private var nextSerial = 0
-    private var inFlight: [Route: (resource: Resource, serial: Int)] = [:]
+    private var inFlight: [Route: (resource: Resource, serial: Int, scope: Scope)] = [:]
 
     public init() {}
 
@@ -42,12 +42,14 @@ public struct LoadGate: Sendable {
         }
     }
 
-    /// 同じ `r` が送り中なら nil（重ねない）。別の項目の詳細が送り中なら、そちらの結果を捨てる番号にする。
+    /// 同じ `r` が同じ範囲で送り中なら nil（重ねない）。範囲（org、表示、「…も表示」、generation）が違う読み込みが
+    /// 送り中なら、新しい番号を振って古い結果を捨てる。待たせると、org を変えたあと次の読み直しまで読めない（設計 8.4、8.7）。
+    /// 別の項目の詳細が送り中のときも同じ。
     public mutating func begin(_ r: Resource, scope: Scope) -> Ticket? {
         let route = Self.route(r)
-        if let cur = inFlight[route], cur.resource == r { return nil }
+        if let cur = inFlight[route], cur.resource == r, cur.scope == scope { return nil }
         nextSerial += 1
-        inFlight[route] = (r, nextSerial)
+        inFlight[route] = (r, nextSerial, scope)
         return Ticket(resource: r, serial: nextSerial, scope: scope)
     }
 

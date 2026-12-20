@@ -93,7 +93,13 @@ import Testing
         #expect(keyAction("c", ctx(detail: closed)) == nil)
         #expect(keyAction("m", ctx(detail: closed)) == nil)
         #expect(keyAction("s", ctx(detail: closed)) == nil)
-        #expect(keyAction("a", ctx(detail: closed)) == .primary) // app.js:520 は status を見ない
+        // 回答済みへの回答は、app.js:410 の answer() が止める（呼ぶのは :519-522）
+        #expect(keyAction("a", ctx(detail: closed)) == nil)
+    }
+
+    @Test func numberKeyOnClosedDecisionIsNil() {
+        let closed = makeDetail(status: "answered", options: ["x", "y"])
+        #expect(keyAction("1", ctx(detail: closed)) == nil)
     }
 
     @Test func itemKeysOnlyInQueueView() {
