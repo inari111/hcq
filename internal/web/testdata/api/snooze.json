@@ -1,0 +1,18 @@
+{
+  "body": {
+    "area": "ops",
+    "copy": "make renew-cert",
+    "created_at": "2026-11-12T08:30:00+09:00",
+    "from": "acme-lead",
+    "id": "20261112-0830-ops-01",
+    "org": "acme",
+    "priority": "P2",
+    "snooze_until": "2026-11-12T09:00:00+09:00",
+    "status": "open",
+    "title": "証明書を更新する",
+    "turn": "user",
+    "type": "user-action"
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 200
+}

@@ -1,0 +1,7 @@
+{
+  "body": {
+    "error": "キューが無い: org \"nope\" のキュー（<ROOT>/commander/nope/queue）が無い。使い始めるならこのディレクトリを作る（キューがある org: acme, beta）"
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 404
+}
