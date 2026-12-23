@@ -256,6 +256,39 @@ private struct Harness {
         #expect(h.model.list.map(\.id) == ["r2"])
     }
 
+    // POST の途中に始めた読み込みも、閉じる前の中身を返しうるので使わない（設計 8.4 節）。
+    // 捨てないと、POST の後の読み直しが「同じ範囲を送り中」で始まらず、閉じた依頼が次の回まで一覧に残る
+    @Test func loadStartedDuringPostIsDropped() async {
+        let h = Harness()
+        await h.load()
+        let postEntered = TestGate(), postGate = TestGate()
+        h.stub.closeHandler = { org, id in
+            await postEntered.open()
+            await postGate.wait()
+            return .success(makeRequest(org: org, id: id, delivery: requestDelivery("delivered")))
+        }
+        let post = Task { await h.model.close(h.model.list[0]) }
+        await postEntered.wait()
+
+        let getEntered = TestGate(), getGate = TestGate()
+        h.stub.requestsHandler = { _, _ in
+            await getEntered.open()
+            await getGate.wait()
+            return .success(makeRequestsResponse([makeRequestJSON(id: "stale")]))
+        }
+        let get = Task { await h.load() }
+        await getEntered.wait()
+        h.stub.requestsHandler = { _, _ in .success(makeRequestsResponse([makeRequestJSON(id: "r2")])) }
+
+        // POST とその後の読み直しが終わってから、途中に始めた読み込みが返る順にする
+        await postGate.open()
+        await post.value
+        #expect(h.model.list.map(\.id) == ["r2"])
+        await getGate.open()
+        await get.value
+        #expect(h.model.list.map(\.id) == ["r2"])
+    }
+
     // 閉じている途中に別の依頼へ移ったら、応答が返っても選択を動かさない。同じ依頼への 2 回目は送らない
     @Test func closeInFlightKeepsOtherSelectionAndSendsOnce() async {
         let h = Harness()

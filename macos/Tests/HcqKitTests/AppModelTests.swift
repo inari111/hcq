@@ -498,6 +498,34 @@ private struct Harness {
         #expect(h.stub.count("close") == 0)
     }
 
+    // つなぎ直しても、選んでいた依頼とプランを選んだままにする。hcq serve を起動し直すたびに、先頭に戻さないため
+    @Test func reconnectKeepsSelectedRequestAndPlan() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        h.stub.requestsHandler = { _, _ in
+            .success(makeRequestsResponse([makeRequestJSON(id: "r1"), makeRequestJSON(id: "r2")]))
+        }
+        h.stub.plansHandler = { _, _ in .success(makePlansResponse([makePlanJSON("/a"), makePlanJSON("/b")])) }
+        await h.model.connected(h.stub, generation: 1)
+        h.model.requests.select("alpha/r2")
+        h.model.plans.select("/b")
+        h.model.disconnected()
+        #expect(h.model.requests.list.isEmpty)
+        #expect(h.model.plans.plans.isEmpty)
+
+        await h.model.connected(h.stub, generation: 2)
+        #expect(h.model.requests.selected?.key == "alpha/r2")
+        #expect(h.model.plans.selected?.path == "/b")
+    }
+
+    // 前に開いていた表示に戻す。まだ画面が無い board では、何も出ない画面にせず、キューを出す
+    @Test(arguments: [("requests", AppView.requests), ("plans", .plans), ("board", .queue)])
+    func savedViewIsRestored(saved: String, view: AppView) {
+        let h = Harness(saved: ["lastView": saved])
+        defer { h.cleanUp() }
+        #expect(h.model.view == view)
+    }
+
     // 進行中とプランの 403 でも、hcq serve を起動し直す案内を出す（設計 7.2 節）
     @Test(arguments: ["requests", "plans"])
     func forbiddenFromProgress(route: String) async {

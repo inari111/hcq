@@ -9,8 +9,8 @@ private final class Box<T: Sendable>: @unchecked Sendable {
     var value: T { get { lock.withLock { $0 } } set { lock.withLock { $0 = newValue } } }
 }
 
-private func scope(org: String? = nil, view: AppView = .plans) -> LoadGate.Scope {
-    LoadGate.Scope(generation: 1, org: org, view: view, showAll: false)
+private func scope(org: String? = nil, view: AppView = .plans, showAll: Bool = false, generation: Int = 1) -> LoadGate.Scope {
+    LoadGate.Scope(generation: generation, org: org, view: view, showAll: showAll)
 }
 
 @MainActor
@@ -62,18 +62,44 @@ private func scope(org: String? = nil, view: AppView = .plans) -> LoadGate.Scope
         #expect(m.loadError?.contains("使えない") == true)
     }
 
-    @Test func staleOrgResultIsDropped() async {
+    // 表示を切り替えても、送り中の読み込みは使える。中身は表示で変わらない
+    @Test func viewChangeKeepsInFlightResult() async {
         let m = makeModel()
         let entered = TestGate(), gate = TestGate()
-        stub.plansHandler = { org, _ in
-            if org == "beta" { return .success(makePlansResponse([makePlanJSON("/new.md")])) }
+        stub.plansHandler = { _, _ in
+            await entered.open()
+            await gate.wait()
+            return .success(makePlansResponse([makePlanJSON("/a.md")]))
+        }
+        current.value = scope(view: .queue)
+        let get = Task { await m.load(scope: scope(view: .queue)) }
+        await entered.wait()
+        current.value = scope(view: .plans)
+        await gate.open()
+        await get.value
+        #expect(m.plans.map(\.path) == ["/a.md"])
+    }
+
+    // org・「終わったプランも表示」・再起動で範囲が変わったら、前の範囲で読んだ結果は使わない（設計 8.4 節）
+    @Test(arguments: ["org", "showAll", "generation"])
+    func staleScopeResultIsDropped(changed: String) async {
+        let m = makeModel()
+        let entered = TestGate(), gate = TestGate()
+        let calls = Box(0)
+        stub.plansHandler = { _, _ in
+            calls.value += 1
+            if calls.value > 1 { return .success(makePlansResponse([makePlanJSON("/new.md")])) }
             await entered.open()
             await gate.wait()
             return .success(makePlansResponse([makePlanJSON("/old.md")]))
         }
         let old = Task { await m.load(scope: scope()) }
         await entered.wait()
-        current.value = scope(org: "beta")
+        switch changed {
+        case "org": current.value = scope(org: "beta")
+        case "showAll": current.value = scope(showAll: true)
+        default: current.value = scope(generation: 2)
+        }
         await m.load(scope: current.value)
         await gate.open()
         await old.value
