@@ -5,7 +5,8 @@ public enum Modifier: Hashable, Sendable { case command, control, option, shift 
 public enum KeyAction: Equatable, Sendable {
     case move(Int), switchOrg(Int), switchView(Int), toggleAll, help, choose(Int)
     case primary, reject, comment, reply, snooze, brain, copy, openEvidence, redeliver
-    // 依頼とボードのキーは、段階 3、4 で足す
+    case closeRequest, redeliverRequest, copyAttach, copyPlanPath
+    // ボードのキーは、段階 4 で足す
 }
 
 public struct KeyContext: Sendable {
@@ -22,13 +23,19 @@ public struct KeyContext: Sendable {
     public var detail: ItemDetail?
     /// 出している詳細が、選んでいる項目の詳細か（設計 8.4 節）
     public var detailMatchesSelection: Bool
+    /// 進行中で選んでいる依頼
+    public var request: RequestView?
+    /// プランで選んでいるプラン
+    public var plan: PlanView?
 
     public init(view: AppView, textFocused: Bool = false, controlFocused: Bool = false,
                 markedText: Bool = false, modifiers: Set<Modifier> = [], isRepeat: Bool = false,
-                modalOpen: Bool = false, detail: ItemDetail? = nil, detailMatchesSelection: Bool = false) {
+                modalOpen: Bool = false, detail: ItemDetail? = nil, detailMatchesSelection: Bool = false,
+                request: RequestView? = nil, plan: PlanView? = nil) {
         self.view = view; self.textFocused = textFocused; self.controlFocused = controlFocused
         self.markedText = markedText; self.modifiers = modifiers; self.isRepeat = isRepeat
         self.modalOpen = modalOpen; self.detail = detail; self.detailMatchesSelection = detailMatchesSelection
+        self.request = request; self.plan = plan
     }
 }
 
@@ -63,8 +70,28 @@ public func keyAction(_ key: String, _ ctx: KeyContext) -> KeyAction? {
     default: break
     }
 
-    // ここから先は、キューの詳細への操作。別の項目の詳細が出ているあいだは受けない（設計 8.4 節）
-    guard ctx.view == .queue, ctx.detailMatchesSelection, let d = ctx.detail else { return nil }
+    switch ctx.view {
+    case .queue: return itemKeyAction(key, ctx)
+    case .requests: return ctx.request.flatMap { requestKeyAction(key, $0) }
+    case .plans: return key == "y" && ctx.plan != nil ? .copyPlanPath : nil
+    case .board: return nil
+    }
+}
+
+/// 進行中の依頼への操作（app.js:862-876）。
+private func requestKeyAction(_ key: String, _ r: RequestView) -> KeyAction? {
+    switch key {
+    case "x": return r.isClosed ? nil : .closeRequest
+    case "d": return r.delivery?.state == "undelivered" ? .redeliverRequest : nil
+    // 生きている子が無くても受ける。無いことを知らせるため（app.js:872）
+    case "y": return .copyAttach
+    default: return nil
+    }
+}
+
+/// キューの詳細への操作。別の項目の詳細が出ているあいだは受けない（設計 8.4 節）。
+private func itemKeyAction(_ key: String, _ ctx: KeyContext) -> KeyAction? {
+    guard ctx.detailMatchesSelection, let d = ctx.detail else { return nil }
     let open = d.status == "open"
     if key.count == 1, let n = Int(key), (1...9).contains(n) {
         // app.js:518-519。選択肢が無い番号は何もしない

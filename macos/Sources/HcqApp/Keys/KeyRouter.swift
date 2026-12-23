@@ -122,6 +122,7 @@ final class KeyRouter {
         case .redeliver: if let shown { act(shown) { await $0.redeliver() } }
         case .copy: copy()
         case .openEvidence: if let shown { openEvidence(shown) }
+        case .closeRequest, .redeliverRequest, .copyAttach, .copyPlanPath: break
         }
     }
 

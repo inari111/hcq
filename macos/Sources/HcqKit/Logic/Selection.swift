@@ -10,3 +10,10 @@ public func selectionAfterAnswer(answered: ItemKey, order: [ItemKey], showAll: B
     if i > 0 { return order[i - 1] }
     return answered
 }
+
+/// j / k で選ぶもの（app.js:398-406、621-628）。端では止まる。選んでいるものが並びに無ければ、先頭から数える。
+public func selectionAfterMove<K: Equatable>(_ selection: K?, order: [K], delta: Int) -> K? {
+    guard !order.isEmpty else { return selection }
+    let i = order.firstIndex { $0 == selection } ?? -1
+    return order[min(order.count - 1, max(0, i + delta))]
+}

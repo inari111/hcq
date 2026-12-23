@@ -57,10 +57,10 @@ struct MainWindow: View {
         watcher.watch(window, app: env.app)
     }
 
-    /// 403 は token か Origin の誤り。つながりの不具合として、起動し直す案内を出す（設計 7.2）。
+    /// 403 は token か Origin か Host の誤り。つながりの不具合として、起動し直す案内を出す（設計 7.2）。
     private var forbiddenBanner: some View {
         HStack(spacing: 12) {
-            Text("token か Origin が合わない。hcq serve を起動し直す")
+            Text("token か Origin か Host が合わない。hcq serve を起動し直す")
             Button("再起動") { Task { await env.serve.restart() } }
         }
         .padding(10)

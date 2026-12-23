@@ -17,6 +17,11 @@ final class StubAPI: HcqAPI, @unchecked Sendable {
     var brainHandler: @Sendable (ItemKey) async -> Result<Item, APIError> = { _ in .failure(.transport("未設定")) }
     var redeliverHandler: @Sendable (ItemKey) async -> Result<Item, APIError> = { _ in .failure(.transport("未設定")) }
 
+    var requestsHandler: @Sendable (String?, Bool) async -> Result<RequestsResponse, APIError> = { _, _ in .failure(.transport("未設定")) }
+    var closeHandler: @Sendable (String, String) async -> Result<Request, APIError> = { _, _ in .failure(.transport("未設定")) }
+    var redeliverRequestHandler: @Sendable (String, String) async -> Result<Request, APIError> = { _, _ in .failure(.transport("未設定")) }
+    var plansHandler: @Sendable (String?, Bool) async -> Result<PlansResponse, APIError> = { _, _ in .failure(.transport("未設定")) }
+
     private func record(_ s: String) { lock.withLock { _calls.append(s) } }
     private func unwrap<T>(_ r: Result<T, APIError>) throws(APIError) -> T {
         switch r { case .success(let v): return v; case .failure(let e): throw e }
@@ -43,10 +48,18 @@ final class StubAPI: HcqAPI, @unchecked Sendable {
     func redeliverItem(_ key: ItemKey) async throws(APIError) -> Item {
         record("redeliver"); return try unwrap(await redeliverHandler(key))
     }
-    func requests(org: String?, all: Bool) async throws(APIError) -> RequestsResponse { throw .transport("未使用") }
-    func closeRequest(org: String, id: String) async throws(APIError) -> Request { throw .transport("未使用") }
-    func redeliverRequest(org: String, id: String) async throws(APIError) -> Request { throw .transport("未使用") }
-    func plans(org: String?, all: Bool) async throws(APIError) -> PlansResponse { throw .transport("未使用") }
+    func requests(org: String?, all: Bool) async throws(APIError) -> RequestsResponse {
+        record("requests"); return try unwrap(await requestsHandler(org, all))
+    }
+    func closeRequest(org: String, id: String) async throws(APIError) -> Request {
+        record("close"); return try unwrap(await closeHandler(org, id))
+    }
+    func redeliverRequest(org: String, id: String) async throws(APIError) -> Request {
+        record("redeliverRequest"); return try unwrap(await redeliverRequestHandler(org, id))
+    }
+    func plans(org: String?, all: Bool) async throws(APIError) -> PlansResponse {
+        record("plans"); return try unwrap(await plansHandler(org, all))
+    }
     func board(org: String?) async throws(APIError) -> BoardResponse { throw .transport("未使用") }
     func evidenceURL(_ key: ItemKey, name: String) -> URL { URL(string: "http://127.0.0.1:1/\(key.org)/\(key.id)/\(name)")! }
 }

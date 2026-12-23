@@ -1,3 +1,4 @@
+import HcqKit
 import SwiftUI
 
 /// Web 版の色（internal/web/static/app.css:1-14）。明るい外観と暗い外観で値を変える。
@@ -59,9 +60,8 @@ struct Kbd: View {
 
 /// 丸い印（app.css:61-63、89、93 の tag）。
 struct Tag: View {
-    enum Kind { case plain, warn, ok, reply, queued }
     let text: String
-    var kind: Kind = .plain
+    var kind: TagStyle = .plain
 
     var body: some View {
         Text(verbatim: text)
@@ -76,7 +76,7 @@ struct Tag: View {
         switch kind {
         case .warn: AnyShapeStyle(Tint.ngText)
         case .ok: AnyShapeStyle(Tint.okText)
-        case .reply: AnyShapeStyle(Tint.accent)
+        case .accent: AnyShapeStyle(Tint.accent)
         case .queued: AnyShapeStyle(Tint.muted)
         case .plain: AnyShapeStyle(.primary)
         }
@@ -86,7 +86,7 @@ struct Tag: View {
         switch kind {
         case .warn: AnyShapeStyle(Tint.ngBackground)
         case .ok: AnyShapeStyle(Tint.okBackground)
-        case .reply: AnyShapeStyle(Tint.accentSoft)
+        case .accent: AnyShapeStyle(Tint.accentSoft)
         case .plain, .queued: AnyShapeStyle(.clear)
         }
     }
@@ -128,17 +128,4 @@ struct FlowLayout: Layout {
             lineHeight = max(lineHeight, size.height)
         }
     }
-}
-
-/// ja-JP の `toLocaleString` と同じ形（例 2026/11/12 9:05:07）。Web 版の日時の出し方に合わせる（app.js:270）。
-@MainActor
-enum JaDate {
-    private static let formatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "ja_JP")
-        f.dateFormat = "yyyy/M/d H:mm:ss"
-        return f
-    }()
-
-    static func string(_ d: Date) -> String { formatter.string(from: d) }
 }

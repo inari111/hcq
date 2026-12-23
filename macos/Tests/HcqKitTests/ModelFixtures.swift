@@ -70,3 +70,59 @@ func makeItemsResponse(
         "wait_stopped": waitStopped, "now": "2026-11-12T09:00:00+09:00",
     ])
 }
+
+/// 依頼の delivery。at は 2026-11-12 09:05:07（JST）。
+func requestDelivery(_ state: String, error: String = "", attempts: Int = 1) -> [String: Any] {
+    ["to": "alpha", "state": state, "error": error, "attempts": attempts, "at": "2026-11-12T09:05:07+09:00"]
+}
+
+func makeRequestJSON(
+    org: String = "alpha", id: String = "r1", state: String = "working", extra: [String: Any] = [:]
+) -> [String: Any] {
+    var j: [String: Any] = [
+        "id": id, "org": org, "title": "t-\(id)", "state": state, "view": "working", "view_label": "作業中",
+        "created_at": "2026-11-12T08:00:00+09:00", "updated_at": "2026-11-12T09:00:00+09:00",
+        "children": [] as [Any], "children_from": "hc", "linked_items": [] as [Any],
+    ]
+    for (k, v) in extra { j[k] = v }
+    return j
+}
+
+func makeRequestView(
+    org: String = "alpha", id: String = "r1", state: String = "working", extra: [String: Any] = [:]
+) -> RequestView {
+    decode(RequestView.self, makeRequestJSON(org: org, id: id, state: state, extra: extra))
+}
+
+/// POST（閉じる・知らせ直す）の素の応答。
+func makeRequest(org: String = "alpha", id: String = "r1", delivery: [String: Any]? = nil) -> Request {
+    decode(Request.self, makeRequestJSON(org: org, id: id, state: "done", extra: delivery.map { ["delivery": $0] } ?? [:]))
+}
+
+func makeRequestsResponse(_ jsons: [[String: Any]], extra: [String: Any] = [:]) -> RequestsResponse {
+    var j: [String: Any] = ["requests": jsons, "unlinked": [] as [Any], "enabled": true]
+    for (k, v) in extra { j[k] = v }
+    return decode(RequestsResponse.self, j)
+}
+
+func makeTerminal(_ extra: [String: Any] = [:]) -> Terminal {
+    var j: [String: Any] = ["address": "t1", "state": "live"]
+    for (k, v) in extra { j[k] = v }
+    return decode(Terminal.self, j)
+}
+
+func makePlanJSON(_ path: String = "/p/a.md", _ extra: [String: Any] = [:]) -> [String: Any] {
+    var j: [String: Any] = [
+        "org": "alpha", "path": path, "repo": "web", "folder": "f", "name": "n", "has_todo": true, "done": 1, "total": 3,
+    ]
+    for (k, v) in extra { j[k] = v }
+    return j
+}
+
+func makePlan(_ path: String = "/p/a.md", _ extra: [String: Any] = [:]) -> PlanView {
+    decode(PlanView.self, makePlanJSON(path, extra))
+}
+
+func makePlansResponse(_ jsons: [[String: Any]]) -> PlansResponse {
+    decode(PlansResponse.self, ["plans": jsons])
+}

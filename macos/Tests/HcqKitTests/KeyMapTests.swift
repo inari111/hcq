@@ -107,6 +107,41 @@ import Testing
         #expect(keyAction("j", ctx(view: .requests)) == .move(1))
     }
 
+    @Test func requestKeys() {
+        func c(_ r: RequestView?, isRepeat: Bool = false, modal: Bool = false) -> KeyContext {
+            KeyContext(view: .requests, isRepeat: isRepeat, modalOpen: modal, detail: makeDetail(primaryAction: "approve"),
+                       detailMatchesSelection: true, request: r)
+        }
+        let working = makeRequestView()
+        #expect(keyAction("x", c(working)) == .closeRequest)
+        #expect(keyAction("d", c(working)) == nil)
+        // 生きている子が無くても受ける。無いことをトーストで知らせるため（app.js:872）
+        #expect(keyAction("y", c(working)) == .copyAttach)
+        #expect(keyAction("a", c(working)) == nil)
+        for state in ["done", "dropped"] {
+            #expect(keyAction("x", c(makeRequestView(state: state))) == nil)
+        }
+        let undelivered = makeRequestView(state: "done", extra: ["delivery": requestDelivery("undelivered")])
+        #expect(keyAction("d", c(undelivered)) == .redeliverRequest)
+        for k in ["x", "d", "y"] { #expect(keyAction(k, c(nil)) == nil) }
+        // 押しっぱなしの 2 回目は、送らずに消費する。確認のダイアログの裏では効かせない
+        #expect(keyAction("x", c(working, isRepeat: true)) == nil)
+        #expect(swallowsRepeat("x", c(working, isRepeat: true)))
+        #expect(keyAction("d", c(undelivered, isRepeat: true)) == nil)
+        #expect(swallowsRepeat("d", c(undelivered, isRepeat: true)))
+        #expect(keyAction("x", c(working, modal: true)) == nil)
+    }
+
+    @Test func planKeys() {
+        let c = KeyContext(view: .plans, request: makeRequestView(), plan: makePlan())
+        #expect(keyAction("y", c) == .copyPlanPath)
+        #expect(keyAction("x", c) == nil)
+        #expect(keyAction("y", KeyContext(view: .plans)) == nil)
+        // 依頼とプランのキーは、ほかの表示では効かない
+        #expect(keyAction("x", KeyContext(view: .queue, request: makeRequestView())) == nil)
+        #expect(keyAction("y", KeyContext(view: .board, plan: makePlan())) == nil)
+    }
+
     @Test func repeatOnlyMoves() {
         for k in ["a", "r", "s", "b", "d", "c", "m", "y", "o", "1"] {
             #expect(keyAction(k, ctx(isRepeat: true)) == nil)

@@ -162,7 +162,7 @@ public final class APIClient: HcqAPI {
         } catch {
             // POST は応答が無くてもサーバーが処理した可能性があり、送り直すと二重になる
             if method == .post { throw .unknownResult }
-            throw .transport((error as? URLError)?.localizedDescription ?? "通信に失敗した")
+            throw .transport(from: error)
         }
         guard let http = response as? HTTPURLResponse else {
             if method == .post { throw .unknownResult }
@@ -174,7 +174,7 @@ public final class APIClient: HcqAPI {
         do {
             return try JSONDecoder.hcq.decode(T.self, from: data)
         } catch {
-            throw .decoding(String(describing: error))
+            throw .decoding(from: error)
         }
     }
 

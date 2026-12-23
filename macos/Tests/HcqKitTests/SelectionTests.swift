@@ -16,4 +16,15 @@ import Testing
     @Test func onlyItemStays() {
         #expect(selectionAfterAnswer(answered: a, order: [a], showAll: false) == a)
     }
+
+    // app.js:621-628。端では止まり、選んでいるものが無ければ先頭から
+    @Test func moveClamps() {
+        let order = ["a", "b", "c"]
+        #expect(selectionAfterMove("a", order: order, delta: 1) == "b")
+        #expect(selectionAfterMove("c", order: order, delta: 1) == "c")
+        #expect(selectionAfterMove("a", order: order, delta: -1) == "a")
+        #expect(selectionAfterMove(nil, order: order, delta: 1) == "a")
+        #expect(selectionAfterMove("gone", order: order, delta: -1) == "a")
+        #expect(selectionAfterMove("a", order: [], delta: 1) == "a")
+    }
 }
