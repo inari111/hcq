@@ -1,6 +1,6 @@
 import Foundation
 
-/// プランに出す文（app.js:893-945）。
+/// プランに出す文（app.js:895-941）。
 public enum PlanLabels {
     /// org・リポジトリ・フォルダ（app.js:895-897）。org を選んでいるときは org を省く。
     public static func place(_ p: PlanView, showOrg: Bool) -> String {
@@ -15,7 +15,7 @@ public enum PlanLabels {
         return p.next.isEmpty ? "TODO は全部済み" : "次: \(p.next)"
     }
 
-    /// 表示のボタンに出す件数（app.js:592）。
+    /// 表示のボタンに出す件数（app.js:594）。
     public static func unfinishedCount(_ plans: [PlanView]) -> Int { plans.filter { !$0.finished }.count }
 
     /// TODO が多いときに、進み具合の後ろに付ける文。

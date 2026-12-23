@@ -8,7 +8,6 @@ struct Toolbar: View {
 
     var body: some View {
         let app = env.app
-        let queue = app.queue
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 ForEach(AppModel.availableViews, id: \.self) { view in
@@ -36,13 +35,13 @@ struct Toolbar: View {
 
             HStack(spacing: 14) {
                 Text(verbatim: Self.title(app.view)).font(.title3.bold())
-                Text(verbatim: ItemLabels.queueCountText(queue.items)) // app.js:75-77
+                Text(verbatim: countText(app))
                     .font(.caption)
                     .foregroundStyle(Tint.muted)
                 Spacer()
-                Toggle(isOn: Binding(get: { queue.showAll }, set: { _ in Task { await app.toggleShowAll() } })) {
+                Toggle(isOn: Binding(get: { showsAll(app) }, set: { _ in Task { await app.toggleShowAll() } })) {
                     HStack(spacing: 6) {
-                        Text("回答済み・後回しも表示") // app.js:603
+                        Text(verbatim: Self.showAllLabel(app.view))
                         Kbd("Tab") // index.html:19
                     }
                     .font(.caption)
@@ -77,11 +76,41 @@ struct Toolbar: View {
         .buttonStyle(.plain)
     }
 
-    /// 表示のボタンの件数（app.js:590-596）。キューは open の項目の数。ほかの表示は段階 3、4 で足す。
+    /// 表示のボタンの件数（app.js:590-596）。ボードは段階 4 で足す。
     private func count(_ view: AppView) -> Int {
         switch view {
         case .queue: env.app.queue.items.filter { $0.status == "open" }.count
-        case .requests, .plans, .board: 0
+        case .requests: RequestLabels.activeCount(env.app.requests.list)
+        case .plans: PlanLabels.unfinishedCount(env.app.plans.plans)
+        case .board: 0
+        }
+    }
+
+    /// 表示の名前の横の文（app.js:606-609）。
+    private func countText(_ app: AppModel) -> String {
+        switch app.view {
+        case .queue: ItemLabels.queueCountText(app.queue.items)
+        case .requests: RequestLabels.childErrorNote(hcError: app.requests.hcError, rexError: app.requests.rexError)
+        case .plans, .board: ""
+        }
+    }
+
+    private func showsAll(_ app: AppModel) -> Bool {
+        switch app.view {
+        case .queue: app.queue.showAll
+        case .requests: app.requests.showAll
+        case .plans: app.plans.showAll
+        case .board: false
+        }
+    }
+
+    /// 「…も表示」の文（app.js:603）。
+    private static func showAllLabel(_ view: AppView) -> String {
+        switch view {
+        case .queue: "回答済み・後回しも表示"
+        case .requests: "閉じた依頼も表示"
+        case .plans: "終わったプランも表示"
+        case .board: "後回しにしたものも表示"
         }
     }
 

@@ -2,7 +2,7 @@ import AppKit
 import HcqKit
 import SwiftUI
 
-/// メインのウィンドウ（設計 8.1）。つながっていればキューを出し、そうでなければつながりの状態を出す。
+/// メインのウィンドウ（設計 8.1）。つながっていれば選んだ表示を出し、そうでなければつながりの状態を出す。
 struct MainWindow: View {
     @Environment(AppEnvironment.self) private var env
     @State private var router = KeyRouter()
@@ -20,9 +20,9 @@ struct MainWindow: View {
                 Toolbar()
                 WaitStoppedBanner(orgs: app.queue.waitStopped)
                 HSplitView {
-                    QueueListView()
+                    list(app)
                         .frame(minWidth: 260, idealWidth: 360, maxWidth: 560)
-                    ItemDetailView()
+                    detail(app)
                         .frame(minWidth: 380, maxWidth: .infinity)
                 }
             } else {
@@ -36,6 +36,13 @@ struct MainWindow: View {
         .environment(router)
         .background(WindowAccessor { window in attach(window) })
         .sheet(isPresented: $router.showingHelp) { QueueKeyHelp() }
+        // 閉じるのは、確認を開いたときの依頼。出しているあいだに一覧が変わっても、対象は変わらない（設計 8.4）
+        .confirmationDialog(router.closing.map(RequestLabels.closeConfirmation) ?? "",
+                            isPresented: $router.confirmingClose, titleVisibility: .visible, presenting: router.closing) { r in
+            Button("依頼を閉じる") { router.closeConfirmed(r) }
+                .keyboardShortcut(.defaultAction)
+            Button("キャンセル", role: .cancel) {}
+        }
         .navigationTitle("hcq · \(app.org ?? "all")") // app.js:125
         .task { await poll() }
         .onAppear {
@@ -49,6 +56,46 @@ struct MainWindow: View {
             watcher.stop()
             app.visible = false
         }
+    }
+
+    @ViewBuilder
+    private func list(_ app: AppModel) -> some View {
+        switch app.view {
+        case .queue, .board: QueueListView()
+        case .requests: RequestListView()
+        case .plans: PlanListView()
+        }
+    }
+
+    @ViewBuilder
+    private func detail(_ app: AppModel) -> some View {
+        switch app.view {
+        case .queue, .board:
+            ItemDetailView()
+        case .requests:
+            if let r = app.requests.selected {
+                RequestDetailView(request: r, onOpenItem: { key in
+                    guard let it = r.linkedItems.first(where: { $0.key == key }) else { return }
+                    Task { await app.openItem(it) }
+                })
+                .id(r.key)
+            } else {
+                // 選べるものがあるときだけ、選ぶよう案内する（app.js:734、923）
+                placeholder(app.requests.list.isEmpty ? "" : "依頼を選んでください")
+            }
+        case .plans:
+            if let p = app.plans.selected {
+                PlanDetailView(plan: p).id(p.path)
+            } else {
+                placeholder(app.plans.plans.isEmpty ? "" : "プランを選んでください")
+            }
+        }
+    }
+
+    private func placeholder(_ text: String) -> some View {
+        Text(verbatim: text)
+            .foregroundStyle(Tint.muted)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     /// キーの監視と、見えているかの見張りを付ける。2 回呼んでも、監視は 1 つのまま。

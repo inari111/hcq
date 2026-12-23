@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// 進行中の依頼の一覧、選んだ依頼、依頼への操作（app.js:638-877）。
+/// 進行中の依頼の一覧、選んだ依頼、依頼への操作（app.js:636-877）。
 /// 詳細は一覧の中身から出すので、キューと違い、選んだものと出している詳細は食い違わない。
 @MainActor @Observable
 public final class RequestsModel {
@@ -74,7 +74,7 @@ public final class RequestsModel {
                 loadError = e.localizedDescription
                 loaded = true
             } else if toastFailures, currentScope().view == .requests {
-                toasts.show("進行中を読み込めない: \(e.localizedDescription)") // app.js:652
+                toasts.show("進行中を読み込めない: \(e.localizedDescription)") // app.js:651
             }
         }
     }

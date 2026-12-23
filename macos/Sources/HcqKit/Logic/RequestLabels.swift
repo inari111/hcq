@@ -1,13 +1,13 @@
 import Foundation
 
-/// 印の見た目（app.css:61-63、89、93、102-103）。色は画面の側で決める。
+/// 印の見た目（app.css:61-63、89、93、110-111）。色は画面の側で決める。
 public enum TagStyle: Equatable, Sendable { case plain, accent, warn, ok, queued }
 
 extension RequestView {
-    /// 一覧で依頼を見分ける名前。id は org の中でしか一意でない（app.js:640）。
+    /// 一覧で依頼を見分ける名前。id は org の中でしか一意でない（app.js:638）。
     public var key: String { "\(request.org)/\(request.id)" }
 
-    /// 閉じた依頼か（app.js:591、863）。
+    /// 閉じた依頼か（app.js:593、864）。
     public var isClosed: Bool { request.state == "done" || request.state == "dropped" }
 }
 
@@ -26,7 +26,7 @@ public enum RequestLabels {
         return (r.viewLabel, style)
     }
 
-    /// 閉じた知らせの届けの印（app.js:155-159、705）。
+    /// 閉じた知らせの届けの印（app.js:155-159、703）。
     public static func noticeTag(_ r: RequestView) -> (text: String, style: TagStyle)? {
         if r.delivery?.state == "undelivered" { return ("未配達", .warn) }
         if r.notice == "unread" { return ("司令塔が未読", .warn) }
@@ -34,7 +34,7 @@ public enum RequestLabels {
         return nil
     }
 
-    /// 紐づいた項目の印（app.js:763-764）。
+    /// 紐づいた項目の印（app.js:761-762）。
     public static func linkedItemTag(_ it: Item) -> (text: String, style: TagStyle) {
         let text = it.status != "open" ? it.status : it.turn == "agent" ? "AI 対応中" : "あなたの番"
         return (text, it.turn == "user" ? .accent : .plain)
@@ -58,14 +58,14 @@ public enum RequestLabels {
         return names + (r.children.contains { $0.state == "live" } ? "" : "（生きている子なし）")
     }
 
-    /// 詳細に出す子の 1 行（app.js:754）。
+    /// 詳細に出す子の 1 行（app.js:752）。
     public static func childLine(_ c: Terminal) -> String {
         [childName(c), childState(c), c.title, c.cwd].enumerated()
             .filter { $0.offset < 2 || !$0.element.isEmpty }
             .map(\.element).joined(separator: "  ")
     }
 
-    /// 詳細の「子」の下に出す案内（app.js:745-752）。読めない理由、紐づけ方、Rex で開く場所。
+    /// 詳細の「子」の下に出す案内（app.js:745-750）。読めない理由、紐づけ方、Rex で開く場所。
     public static func childrenNote(_ r: RequestView) -> String? {
         let rex = r.childrenFrom == "rex"
         if !r.childrenError.isEmpty { return "（\(r.childrenError)）" }
@@ -180,7 +180,7 @@ public enum RequestLabels {
         return keys
     }
 
-    /// 表示のボタンに出す件数（app.js:591）。
+    /// 表示のボタンに出す件数（app.js:593）。
     public static func activeCount(_ list: [RequestView]) -> Int { list.filter { !$0.isClosed }.count }
 
     /// 依頼が無いときの文（app.js:689-693）。記録が無いのか、記録はあって 0 件なのかを分ける。

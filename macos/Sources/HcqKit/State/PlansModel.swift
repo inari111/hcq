@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// プランの一覧と、選んだプラン（app.js:879-945）。読むだけで、画面からは変えない。
+/// プランの一覧と、選んだプラン（app.js:879-941）。読むだけで、画面からは変えない。
 @MainActor @Observable
 public final class PlansModel {
     public var api: (any HcqAPI)?

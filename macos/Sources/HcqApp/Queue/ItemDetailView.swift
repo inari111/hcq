@@ -50,7 +50,7 @@ private struct DetailContent: View {
             if !detail.body.isEmpty { Text(verbatim: detail.body).padding(12).frame(maxWidth: .infinity, alignment: .leading).card() }
             if !it.evidence.isEmpty { evidence(it) }
             if !it.links.isEmpty { links(it.links) }
-            keyHints()
+            KeyHints(hints: ItemLabels.keyHints(detail)) // 回答済みの項目では出さない
         }
         .textSelection(.enabled)
     }
@@ -80,12 +80,7 @@ private struct DetailContent: View {
     private func deliveryNote(_ it: Item) -> some View {
         if let note = ItemLabels.deliveryNote(it) {
             if it.delivery?.state == "undelivered" || it.notice == "unread" {
-                Text(verbatim: note)
-                    .foregroundStyle(Tint.ngText)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Tint.ngBackground, in: RoundedRectangle(cornerRadius: 8))
+                WarningText(note)
             } else {
                 Text(verbatim: note).font(.callout).foregroundStyle(Tint.muted)
             }
@@ -169,21 +164,6 @@ private struct DetailContent: View {
                 }
             }
         }
-    }
-
-    /// 使えるキーの案内。回答済みの項目では出さない（app.js:325-330）。
-    private func keyHints() -> some View {
-        HStack(spacing: 14) {
-            ForEach(ItemLabels.keyHints(detail), id: \.self) { hint in
-                let space = hint.firstIndex(of: " ") ?? hint.endIndex
-                HStack(spacing: 4) {
-                    Kbd(String(hint[..<space]))
-                    Text(verbatim: String(hint[space...]).trimmingCharacters(in: .whitespaces))
-                }
-            }
-        }
-        .font(.callout)
-        .foregroundStyle(Tint.muted)
     }
 }
 

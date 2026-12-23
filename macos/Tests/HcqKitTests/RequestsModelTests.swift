@@ -263,7 +263,11 @@ private struct Harness {
         await h.load()
         let r1 = h.model.list[0]
         let entered = TestGate(), gate = TestGate()
+        let sent = Box(0)
         h.stub.closeHandler = { org, id in
+            sent.value += 1
+            // 2 回目が送られても、待ち合わせで止めずに返す。止めると、下の回数の確かめまで進まない
+            if sent.value > 1 { return .success(makeRequest(org: org, id: id)) }
             await entered.open()
             await gate.wait()
             return .success(makeRequest(org: org, id: id, delivery: requestDelivery("delivered")))
