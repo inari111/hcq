@@ -62,6 +62,9 @@ public final class AppModel {
         self.generation = generation
         forbidden = false
         queue.api = api
+        // 切れたあとに届いた詳細は、前のプロセスで読んだもの。generation が変わる前に届くので、LoadGate では捨てられない。
+        // 新しいプロセスで読み直すまで、項目への操作を受け付けないため、ここでも捨てる（設計 6.6）
+        queue.forgetDetail()
         // 隠れているあいだは読まない。見えたときに becameVisible が読む
         guard visible, !stopped else { return }
         await loadAll()

@@ -1,7 +1,7 @@
 import Testing
 @testable import HcqKit
 
-@Suite struct SelectionTests {
+@Suite(.timeLimit(.minutes(1))) struct SelectionTests {
     let a = ItemKey(org: "o", id: "a"), b = ItemKey(org: "o", id: "b"), c = ItemKey(org: "o", id: "c")
 
     @Test func nextThenPrevious() {

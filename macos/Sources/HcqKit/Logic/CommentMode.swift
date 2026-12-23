@@ -68,4 +68,11 @@ public struct CommentController: Equatable, Sendable {
     public static func clickLeavesField(fieldFocused: Bool, fieldFrame: CGRect, click: CGPoint) -> Bool {
         fieldFocused && !fieldFrame.contains(click)
     }
+
+    /// 回答か返事を送れたあとに、欄を出るか。出るのは、フォーカスのある欄が、送った項目の欄のときだけ。
+    /// 応答を待つ間に別の項目の欄で書き始めていたら、そのまま書かせる。フォーカスを外すと、
+    /// 続けて打った文字が 1 文字のキーとして効き、その項目に回答が送られる（app.js:262-263）。
+    public static func leavesFieldAfterPost(fieldFocused: Bool, fieldItem: ItemKey?, posted: ItemKey) -> Bool {
+        fieldFocused && fieldItem == posted
+    }
 }

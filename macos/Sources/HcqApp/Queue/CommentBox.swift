@@ -14,6 +14,7 @@ struct CommentBox: View {
         let key = detail.key
         VStack(alignment: .trailing, spacing: 8) {
             CommentTextArea(
+                itemKey: key,
                 text: queue.drafts[key] ?? "",
                 placeholder: Self.placeholder(queue.comment.mode),
                 onChange: { queue.drafts[key] = $0 },
@@ -40,6 +41,8 @@ struct CommentBox: View {
 
 /// NSTextView を包む。SwiftUI の TextEditor では、変換中かどうか（hasMarkedText）を読めず、Esc と ⌘+Return も先に取れないため。
 private struct CommentTextArea: NSViewRepresentable {
+    /// この欄がどの項目のものか。KeyRouter が、別の項目の欄に入ったり、別の項目の欄を出たりしないために使う
+    let itemKey: ItemKey
     let text: String
     let placeholder: String
     let onChange: (String) -> Void
@@ -68,7 +71,7 @@ private struct CommentTextArea: NSViewRepresentable {
         view.delegate = context.coordinator
         view.onCommand = { [weak router] key, isRepeat in router?.comment(key, isRepeat: isRepeat) }
         view.onResign = { [weak router] in router?.commentLeft() }
-        router.commentView = view
+        router.commentFieldAppeared(view, for: itemKey)
         return scroll
     }
 
@@ -81,8 +84,8 @@ private struct CommentTextArea: NSViewRepresentable {
     }
 
     static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
-        if let view = scroll.documentView, coordinator.router?.commentView === view {
-            coordinator.router?.commentView = nil
+        if let view = scroll.documentView as? NSTextView {
+            coordinator.router?.commentFieldRemoved(view)
         }
     }
 

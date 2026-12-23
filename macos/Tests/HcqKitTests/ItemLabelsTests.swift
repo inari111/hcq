@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import HcqKit
 
-@Suite struct ItemLabelsTests {
+@Suite(.timeLimit(.minutes(1))) struct ItemLabelsTests {
     @Test func undeliveredTag() {
         let it = makeItem(delivery: ("undelivered", "boom", 1))
         #expect(ItemLabels.deliveryTag(it) == "未配達")

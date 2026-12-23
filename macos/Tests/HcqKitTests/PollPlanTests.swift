@@ -1,7 +1,7 @@
 import Testing
 @testable import HcqKit
 
-@Suite struct PollPlanTests {
+@Suite(.timeLimit(.minutes(1))) struct PollPlanTests {
     @Test func queueEveryThreeSeconds() {
         #expect(PollPlan.due(at: 3, view: .queue) == [.items])
         #expect(PollPlan.due(at: 1, view: .queue).isEmpty)

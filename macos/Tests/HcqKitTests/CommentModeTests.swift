@@ -2,7 +2,7 @@ import CoreGraphics
 import Testing
 @testable import HcqKit
 
-@Suite struct CommentModeTests {
+@Suite(.timeLimit(.minutes(1))) struct CommentModeTests {
     @Test func rWithEmptyDraftFocusesInRejectMode() {
         var c = CommentController(mode: .none)
         #expect(c.onKey(.r, draft: "", negativeAction: "reject") == .focus)
@@ -100,5 +100,15 @@ import Testing
         #expect(CommentController.clickLeavesField(fieldFocused: true, fieldFrame: field, click: CGPoint(x: 410, y: 60)))
         #expect(!CommentController.clickLeavesField(fieldFocused: true, fieldFrame: field, click: CGPoint(x: 200, y: 60)))
         #expect(!CommentController.clickLeavesField(fieldFocused: false, fieldFrame: field, click: CGPoint(x: 50, y: 300)))
+    }
+
+    // 回答か返事を送れたら、その項目の欄を出る。別の項目の欄で書いている途中なら、フォーカスを外さない。
+    // 外すと、続けて打った文字が 1 文字のキーとして効き、その項目に回答が送られる（app.js:262-263）
+    @Test func leavesOnlyThePostedItemsFieldAfterPost() {
+        let posted = ItemKey(org: "alpha", id: "i1"), other = ItemKey(org: "alpha", id: "i2")
+        #expect(CommentController.leavesFieldAfterPost(fieldFocused: true, fieldItem: posted, posted: posted))
+        #expect(!CommentController.leavesFieldAfterPost(fieldFocused: true, fieldItem: other, posted: posted))
+        #expect(!CommentController.leavesFieldAfterPost(fieldFocused: true, fieldItem: nil, posted: posted))
+        #expect(!CommentController.leavesFieldAfterPost(fieldFocused: false, fieldItem: posted, posted: posted))
     }
 }

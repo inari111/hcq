@@ -34,19 +34,27 @@ struct MainWindow: View {
         .overlay(alignment: .bottom) { ToastView(toasts: app.toasts) }
         .frame(minWidth: 860, minHeight: 520)
         .environment(router)
-        .background(WindowAccessor { window in
-            router.attach(window: window, env: env)
-            watcher.watch(window, app: app)
-        })
+        .background(WindowAccessor { window in attach(window) })
         .sheet(isPresented: $router.showingHelp) { QueueKeyHelp() }
         .navigationTitle("hcq · \(app.org ?? "all")") // app.js:125
         .task { await poll() }
+        .onAppear {
+            // ⌘W で閉じて開き直したとき、ビューとウィンドウが使い回されると viewDidMoveToWindow が呼ばれない。
+            // 閉じたときに外したキーの監視と見張りを、ここで付け直す。初めて出たときは、まだウィンドウを知らないので何もしない
+            if let window = router.window { attach(window) }
+        }
         .onDisappear {
             // ウィンドウを閉じたら、キーの監視と読み直しを止める
             router.detach()
             watcher.stop()
             app.visible = false
         }
+    }
+
+    /// キーの監視と、見えているかの見張りを付ける。2 回呼んでも、監視は 1 つのまま。
+    private func attach(_ window: NSWindow) {
+        router.attach(window: window, env: env)
+        watcher.watch(window, app: env.app)
     }
 
     /// 403 は token か Origin の誤り。つながりの不具合として、起動し直す案内を出す（設計 7.2）。

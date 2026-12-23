@@ -1,7 +1,7 @@
 import Testing
 @testable import HcqKit
 
-@Suite struct QueueGroupingTests {
+@Suite(.timeLimit(.minutes(1))) struct QueueGroupingTests {
     @Test func firstAppearanceOrder() {
         let a1 = makeItem(org: "alpha", id: "1", priority: "P1")
         let b2 = makeItem(org: "beta", id: "2", priority: "P2")

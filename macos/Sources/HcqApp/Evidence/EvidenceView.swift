@@ -50,7 +50,9 @@ private struct EvidenceImage: View {
     private static let session = URLSession(configuration: .ephemeral)
 
     var body: some View {
-        Group {
+        // Group ではなく ZStack に付ける。Group の modifier は中の各ビューに付くので、読み込む前の空の Group では
+        // .task が動かず、画像がいつまでも出ない
+        ZStack {
             if let image {
                 Image(nsImage: image)
                     .resizable()
@@ -79,7 +81,8 @@ private struct EvidenceVideo: View {
     @State private var failed = false
 
     var body: some View {
-        Group {
+        // 画像と同じ理由で ZStack に付ける。空の Group では .onChange も .onDisappear も動かない
+        ZStack {
             if let player, let item, !failed {
                 VideoPlayer(player: player)
                     .frame(maxWidth: 640, minHeight: 240, maxHeight: 360)

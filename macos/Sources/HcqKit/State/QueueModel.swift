@@ -140,7 +140,7 @@ public final class QueueModel {
 
     // MARK: 項目への操作
 
-    /// 回答できたら true。画面は、true のときだけコメント欄を出る（app.js:419）。
+    /// 回答できたら true。画面は、true のときだけ、回答した項目のコメント欄を出る（app.js:419）。
     @discardableResult
     public func answer(action: String, choice: String?) async -> Bool {
         // 対象は、画面に出ている詳細の (org, id)。選んでいるものではない（設計 8.4）
@@ -155,7 +155,8 @@ public final class QueueModel {
             try await api.answer(key, action: action, choice: choice, comment: text, seen: d.item.thread.count)
         }) else { return false }
         drafts[key] = nil
-        comment.leave() // app.js:419
+        let shown = isShown(key)
+        if shown { comment.leave() } // app.js:419
         if res.delivery?.state == "undelivered" {
             toasts.show("回答した（未配達: \(res.delivery?.error ?? "")）")
         } else {
@@ -164,12 +165,12 @@ public final class QueueModel {
         if selection == key, let next = selectionAfterAnswer(answered: key, order: order, showAll: showAll) {
             selection = next
         }
-        setDetail(nil)
+        if shown { setDetail(nil) }
         await loadList(scope: currentScope(), toastFailures: false)
         return true
     }
 
-    /// 返せたら true。画面は、true のときだけコメント欄を出る。出ないと、続けて押した j などが欄に入る（app.js:452-453）。
+    /// 返せたら true。画面は、true のときだけ、返した項目のコメント欄を出る。出ないと、続けて押した j などが欄に入る（app.js:452-453）。
     @discardableResult
     public func reply() async -> Bool {
         guard let api, let d = openDetail(), !busy.contains(d.key) else { return false }
@@ -178,13 +179,14 @@ public final class QueueModel {
         if text.isEmpty { toasts.show("AI に返すコメントが空"); return false }
         guard let res = await post(key, { () async throws(APIError) in try await api.reply(key, comment: text) }) else { return false }
         drafts[key] = nil
-        comment.leave()
+        let shown = isShown(key)
+        if shown { comment.leave() }
         switch res.delivery?.state {
         case "undelivered": toasts.show("AI に返した（未配達: \(res.delivery?.error ?? "")）")
         case "no-target": toasts.show("コメントを残した（from が空なので送っていない）")
         default: toasts.show("AI に返した（項目は開いたまま）")
         }
-        setDetail(nil)
+        if shown { setDetail(nil) }
         await loadList(scope: currentScope(), toastFailures: false)
         return true
     }
@@ -234,6 +236,11 @@ public final class QueueModel {
     // MARK: 共通
 
     private func matchingDetail() -> ItemDetail? { detailMatchesSelection ? detail : nil }
+
+    /// POST を送った項目の詳細を、今も出しているか。POST の応答を待つ間に別の項目へ移っていたら false。
+    /// false のときは、出ている詳細とコメント欄の送り先に触らない。詳細を一度空にすると、書きかけのコメント欄が作り直されて
+    /// フォーカスが外れる。続けて打った文字は 1 文字のキーとして効き、今の項目に回答が送られる（app.js:262-263）。
+    private func isShown(_ key: ItemKey) -> Bool { detail?.key == key }
 
     /// 回答と返信と後回しは、open の項目だけに効く（app.js:410、446）。
     private func openDetail() -> ItemDetail? {

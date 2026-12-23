@@ -34,7 +34,7 @@ private struct Harness {
 }
 
 @MainActor
-@Suite struct AppModelTests {
+@Suite(.timeLimit(.minutes(1))) struct AppModelTests {
     @Test func hiddenSkipsTick() async {
         let h = Harness()
         defer { h.cleanUp() }
@@ -117,13 +117,14 @@ private struct Harness {
         defer { h.cleanUp() }
         await h.model.connected(h.stub, generation: 1)
         // generation 1 の読み直しを、送り中のまま止めておく
-        let gate = TestGate()
+        let entered = TestGate(), gate = TestGate()
         h.stub.itemsHandler = { _, _ in
+            await entered.open()
             await gate.wait()
             return .success(makeItemsResponse(jsons: [makeItemJSON(id: "old")]))
         }
         let slow = Task { await h.model.tick(second: 3) }
-        for _ in 0..<1000 where h.stub.count("items") < 2 { await Task.yield() }
+        await entered.wait()
 
         let next = StubAPI()
         next.itemsHandler = { _, _ in .success(makeItemsResponse(jsons: [makeItemJSON(id: "new")])) }
@@ -157,6 +158,74 @@ private struct Harness {
         #expect(h.model.queue.detailMatchesSelection)
     }
 
+    // 切れたあとに届いた詳細は、前のプロセスで読んだもの。つながり直したら、読み直すまで操作を受け付けない（設計 6.6 節）
+    @Test func detailArrivingAfterDisconnectIsDroppedOnReconnect() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        await h.model.connected(h.stub, generation: 1)
+        let entered = TestGate(), gate = TestGate()
+        h.stub.itemHandler = { key in
+            await entered.open()
+            await gate.wait()
+            return .success(makeDetail(org: key.org, id: key.id, extra: ["title": "前のプロセス"]))
+        }
+        let get = Task { await h.model.queue.loadDetail(scope: h.model.scope) }
+        await entered.wait()
+        h.model.disconnected()
+        await gate.open()
+        await get.value
+        // generation はまだ変わっていないので、切れたあとに届いた詳細も入る。入らないなら、下の確かめが何も確かめない
+        #expect(h.model.queue.detail?.item.title == "前のプロセス")
+
+        // 隠れているあいだにつながると、見えるまで読み直さない。そのあいだも、前のプロセスの詳細に操作を受け付けない
+        h.model.visible = false
+        await h.model.connected(StubAPI(), generation: 2)
+        #expect(h.model.queue.detail == nil)
+        #expect(!h.model.queue.detailMatchesSelection)
+    }
+
+    // 設計 8.4 節: POST の途中で org を切り替えても、POST の後に出すのは新しい org の一覧と詳細
+    @Test func orgChangeDuringPostShowsNewOrg() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        let asked = Box<[String?]>([])
+        h.stub.itemsHandler = { org, _ in
+            asked.value.append(org)
+            let all = [("acme", "a1"), ("acme", "a2"), ("beta", "b1")].filter { org == nil || $0.0 == org }
+            return .success(makeItemsResponse(jsons: all.map { makeItemJSON(org: $0.0, id: $0.1) }, orgs: ["acme", "beta"]))
+        }
+        await h.model.connected(h.stub, generation: 1)
+        let a1 = ItemKey(org: "acme", id: "a1"), b1 = ItemKey(org: "beta", id: "b1")
+        #expect(h.model.queue.detail?.key == a1)
+
+        let entered = TestGate(), gate = TestGate()
+        h.stub.answerHandler = { key, _, _, _, _ in
+            await entered.open()
+            await gate.wait()
+            return .success(makeItem(org: key.org, id: key.id, status: "answered"))
+        }
+        let post = Task { await h.model.queue.answer(action: "approve", choice: nil) }
+        await entered.wait()
+        // a1 への回答を送っている途中で、beta に切り替える
+        #expect(h.model.queue.busy.contains(a1))
+        await h.model.setOrg("beta")
+        #expect(h.model.queue.detail?.key == b1)
+        let assignments = h.model.queue.detailAssignments
+        asked.value = []
+
+        await gate.open()
+        let answered = await post.value
+        #expect(answered)
+        // POST の後の読み直しも、切り替えた後の org で読む
+        #expect(asked.value == ["beta"])
+        #expect(h.model.org == "beta")
+        #expect(h.model.queue.items.map(\.key) == [b1])
+        #expect(h.model.queue.selection == b1)
+        #expect(h.model.queue.detail?.key == b1)
+        // b1 の詳細を一度も空にしていない。空にすると、b1 のコメント欄が作り直される
+        #expect(h.model.queue.detailAssignments == assignments)
+    }
+
     // 設計 7.2 節: 403 は token か Origin の誤り。hcq serve を起動し直す案内を出す
     @Test func forbiddenAsksForRestart() async {
         let h = Harness()
@@ -188,13 +257,14 @@ private struct Harness {
         await h.model.tick(second: 3)
         #expect(h.stub.count("items") == 2)
 
-        let gate = TestGate()
+        let entered = TestGate(), gate = TestGate()
         h.stub.answerHandler = { key, _, _, _, _ in
+            await entered.open()
             await gate.wait()
             return .success(makeItem(org: key.org, id: key.id, status: "answered"))
         }
         let post = Task { await h.model.queue.answer(action: "approve", choice: nil) }
-        for _ in 0..<1000 where h.stub.count("answer") == 0 { await Task.yield() }
+        await entered.wait()
 
         h.model.stop()
         let waited = Box(false)

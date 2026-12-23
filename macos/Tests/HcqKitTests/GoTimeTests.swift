@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import HcqKit
 
-@Suite struct GoTimeTests {
+@Suite(.timeLimit(.minutes(1))) struct GoTimeTests {
     @Test func offsetAndZuluAreSameInstant() throws {
         let a = try #require(GoTime.parse("2026-11-12T09:00:00+09:00"))
         let b = try #require(GoTime.parse("2026-11-12T00:00:00Z"))

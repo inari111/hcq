@@ -84,3 +84,13 @@ public func keyAction(_ key: String, _ ctx: KeyContext) -> KeyAction? {
     default: return nil
     }
 }
+
+/// 押しっぱなしの 2 回目からを、何もせずに消費するか。消費するのは、1 回目なら処理するキーだけ（設計 8.5）。
+/// 流すと、受け手が無いのでビープが鳴り、Tab はフォーカスを動かす。1 回目でも処理しないキーと、
+/// 文字の欄・変換中・シートのときのキーは、入力の側に渡すため流す。
+public func swallowsRepeat(_ key: String, _ ctx: KeyContext) -> Bool {
+    guard ctx.isRepeat, keyAction(key, ctx) == nil else { return false }
+    var first = ctx
+    first.isRepeat = false
+    return keyAction(key, first) != nil
+}

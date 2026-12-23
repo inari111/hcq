@@ -9,12 +9,14 @@ final class KeyRouter {
     /// キー一覧のシートを出しているか
     var showingHelp = false
 
-    @ObservationIgnored private weak var window: NSWindow?
+    /// キーを受けるメインのウィンドウ。閉じて開き直したときに、監視を付け直すのに使う
+    @ObservationIgnored private(set) weak var window: NSWindow?
     @ObservationIgnored private var monitor: Any?
     @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var env: AppEnvironment?
-    /// 今出しているコメント欄。項目が変わると、新しい欄に入れ替わる
-    @ObservationIgnored weak var commentView: NSTextView?
+    /// 今出しているコメント欄と、その欄がどの項目のものか。項目が変わると、新しい欄に入れ替わる
+    @ObservationIgnored private(set) weak var commentView: NSTextView?
+    @ObservationIgnored private var commentKey: ItemKey?
 
     func attach(window: NSWindow, env: AppEnvironment) {
         self.window = window
@@ -64,7 +66,8 @@ final class KeyRouter {
             modalOpen: window.attachedSheet != nil || NSApp.modalWindow != nil,
             detail: queue.detail,
             detailMatchesSelection: queue.detailMatchesSelection)
-        guard let action = keyAction(key, ctx) else { return false }
+        // 押しっぱなしの 2 回目からは、1 回目なら処理するキーを、何もせずに消費する
+        guard let action = keyAction(key, ctx) else { return swallowsRepeat(key, ctx) }
         perform(action)
         return true
     }
@@ -141,12 +144,14 @@ final class KeyRouter {
         let draft = queue.drafts[shown.key] ?? ""
         switch queue.comment.onKey(key, draft: draft, negativeAction: shown.negativeAction, isRepeat: isRepeat) {
         case .focus:
-            focusComment()
+            focusComment(shown.key)
         case .answer(let action):
             // 送れたら欄を出る。残ると、続けて押した j などが欄に入る（app.js:452-453）
-            act(shown) { [weak self] q in if await q.answer(action: action, choice: nil) { self?.leaveComment() } }
+            act(shown) { [weak self] q in
+                if await q.answer(action: action, choice: nil) { self?.leaveComment(afterPosting: shown.key) }
+            }
         case .reply:
-            act(shown) { [weak self] q in if await q.reply() { self?.leaveComment() } }
+            act(shown) { [weak self] q in if await q.reply() { self?.leaveComment(afterPosting: shown.key) } }
         case .leaveKeepingDraft(let toast):
             leaveComment()
             if toast { env?.app.toasts.show("コメントを下書きにした。次の回答に付く") } // app.js:488
@@ -182,9 +187,30 @@ final class KeyRouter {
 
     // MARK: コメント欄のフォーカス
 
-    func focusComment() {
-        guard let view = commentView, let window = view.window else { return }
+    /// 項目のコメント欄が出た。`.id(項目の key)` で項目ごとに作るので、欄と項目の組は欄が消えるまで変わらない。
+    func commentFieldAppeared(_ view: NSTextView, for key: ItemKey) {
+        commentView = view
+        commentKey = key
+    }
+
+    func commentFieldRemoved(_ view: NSTextView) {
+        guard commentView === view else { return }
+        commentView = nil
+        commentKey = nil
+    }
+
+    /// 押したときの項目の欄にだけ入る。描き替えの前で前の項目の欄が残っていると、書いた文がその項目の下書きになるため。
+    func focusComment(_ key: ItemKey) {
+        guard let view = commentView, commentKey == key, let window = view.window else { return }
         window.makeFirstResponder(view)
+    }
+
+    /// 回答か返事を送れたあとに、送った項目の欄を出る。応答を待つ間に別の項目の欄で書き始めていたら、フォーカスを外さない。
+    private func leaveComment(afterPosting posted: ItemKey) {
+        guard let view = commentView, let window = view.window,
+              CommentController.leavesFieldAfterPost(
+                fieldFocused: window.firstResponder === view, fieldItem: commentKey, posted: posted) else { return }
+        window.makeFirstResponder(nil)
     }
 
     /// 欄からフォーカスが外れた。送り先を無しに戻す。書いた文は残す（app.js:384-388）。

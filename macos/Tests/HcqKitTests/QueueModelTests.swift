@@ -24,7 +24,7 @@ private struct Harness {
     let model: QueueModel
     let currentScope = Box(scope())
 
-    init(thread: Int = 0, listItems: [String] = ["i1", "i2"], delivery: (state: String, error: String, attempts: Int)? = nil) {
+    init(thread: Int = 0, listItems: [String] = ["i1", "i2"]) {
         let box = currentScope
         model = QueueModel(api: stub, toasts: toasts, currentScope: { box.value })
         let ids = Box(listItems)
@@ -47,7 +47,7 @@ private struct Harness {
 }
 
 @MainActor
-@Suite struct QueueModelTests {
+@Suite(.timeLimit(.minutes(1))) struct QueueModelTests {
     @Test func selectClearsDetailMatch() async {
         let h = Harness()
         await h.load()
@@ -131,14 +131,15 @@ private struct Harness {
 
     @Test func busyBlocksSecondPost() async {
         let h = Harness()
-        let gate = TestGate()
+        let entered = TestGate(), gate = TestGate()
         h.stub.answerHandler = { key, _, _, _, _ in
+            await entered.open()
             await gate.wait()
             return .success(makeItem(id: key.id))
         }
         await h.load()
         let first = Task { await h.model.answer(action: "approve", choice: nil) }
-        for _ in 0..<1000 where h.stub.count("answer") == 0 { await Task.yield() }
+        await entered.wait()
         #expect(h.model.busy.contains(k1))
         await h.model.snooze()
         #expect(h.stub.count("snooze") == 0)
@@ -186,14 +187,17 @@ private struct Harness {
     // 読んでいるあいだに選び直したら、前の項目の詳細を捨てる（設計 8.4）
     @Test func detailForUnselectedItemIsDropped() async {
         let h = Harness()
-        let gate = TestGate()
+        let entered = TestGate(), gate = TestGate()
         h.stub.itemHandler = { key in
-            if key == k1 { await gate.wait() }
+            if key == k1 {
+                await entered.open()
+                await gate.wait()
+            }
             return .success(makeDetail(id: key.id))
         }
         h.model.selection = k1
         let slow = Task { await h.model.loadDetail(scope: scope()) }
-        for _ in 0..<1000 where h.stub.count("item") == 0 { await Task.yield() }
+        await entered.wait()
         h.model.select(nil)
         await gate.open()
         await slow.value
@@ -212,32 +216,35 @@ private struct Harness {
 
     @Test func detailGetStartedDuringPostIsDropped() async {
         let h = Harness()
-        let gate = TestGate()
+        let postEntered = TestGate(), postGate = TestGate()
         h.stub.snoozeHandler = { key, _ in
-            await gate.wait()
+            await postEntered.open()
+            await postGate.wait()
             return .success(makeItem(id: key.id))
         }
         await h.load()
         let post = Task { await h.model.snooze() }
-        for _ in 0..<1000 where h.stub.count("snooze") == 0 { await Task.yield() }
-        // POST の間に始めた詳細の GET は、POST の前の中身を返す
-        let stale = makeDetail(id: "i1", extra: ["title": "古い"])
-        let hold = TestGate()
-        let first = Box(true)
+        await postEntered.wait()
+        // POST の間に始めた詳細の GET は、POST の前の中身を返す。古い中身を返すかは、呼ばれた順ではなく、
+        // POST を送っている途中かで決める。順で決めると、POST の後の読み直しが先に着いたとき、それが止まったままになる
+        let posting = Box(true)
+        let getEntered = TestGate(), hold = TestGate()
         h.stub.itemHandler = { key in
-            // 最初の 1 回（POST の間に始めた GET）だけ、古い中身を遅れて返す。POST の後の読み直しは新しい中身
-            let isStale = first.value
-            first.value = false
-            if isStale { await hold.wait(); return .success(stale) }
+            if posting.value {
+                await getEntered.open()
+                await hold.wait()
+                return .success(makeDetail(id: key.id, extra: ["title": "古い"]))
+            }
             return .success(makeDetail(id: key.id))
         }
         let get = Task { await h.model.loadDetail(scope: scope()) }
-        for _ in 0..<1000 where h.stub.count("item") < 2 { await Task.yield() }
-        await gate.open()
+        await getEntered.wait()
+        posting.value = false
+        await postGate.open()
         await post.value
         await hold.open()
         await get.value
-        #expect(h.model.detail?.item.title != "古い")
+        #expect(h.model.detail?.item.title == "t-i1")
     }
 
     @Test func answerIgnoredWhenNotOpenOrNotMatching() async {
@@ -249,7 +256,6 @@ private struct Harness {
         h.stub.itemHandler = { key in .success(makeDetail(id: key.id)) }
         await h.model.loadDetail(scope: scope())
         h.model.select(k2) // 詳細は i1 のまま
-        h.model.detailTask?.cancel()
         await h.model.answer(action: "approve", choice: nil)
         #expect(h.stub.count("answer") == 0)
     }
@@ -268,7 +274,6 @@ private struct Harness {
         let target = Box("")
         h.stub.answerHandler = { key, _, _, _, _ in target.value = key.id; return .success(makeItem(id: key.id)) }
         await h.load()
-        h.model.detailTask?.cancel()
         h.model.selection = k2 // 選んだだけで、詳細はまだ i1
         await h.model.answer(action: "approve", choice: nil)
         #expect(h.stub.count("answer") == 0)
@@ -330,7 +335,7 @@ private struct Harness {
         #expect(h.toasts.message == nil)
     }
 
-    // 守りの行を外したら落ちる確かめ
+    // 詳細の GET が失敗しても、送り中の印を外す。外さないと、その項目の詳細を二度と読み直せない
     @Test func failedDetailLoadStillReloadsLater() async {
         let h = Harness()
         h.stub.itemHandler = { _ in .failure(.transport("切れた")) }
@@ -344,24 +349,79 @@ private struct Harness {
     @Test func detailGetInFlightWhenPostStartsIsDropped() async {
         let h = Harness()
         await h.load()
-        let hold = TestGate(), gate = TestGate()
-        let first = Box(true)
+        let getEntered = TestGate(), hold = TestGate()
+        let postEntered = TestGate(), postGate = TestGate()
+        // POST を送る前に始めた GET だけが、古い中身を遅れて返す。呼ばれた順では決めない
+        let posted = Box(false)
         h.stub.itemHandler = { key in
-            let isStale = first.value
-            first.value = false
-            if isStale { await hold.wait(); return .success(makeDetail(id: key.id, extra: ["title": "古い"])) }
+            if !posted.value {
+                await getEntered.open()
+                await hold.wait()
+                return .success(makeDetail(id: key.id, extra: ["title": "古い"]))
+            }
             return .success(makeDetail(id: key.id))
         }
-        h.stub.snoozeHandler = { key, _ in await gate.wait(); return .success(makeItem(id: key.id)) }
+        h.stub.snoozeHandler = { key, _ in
+            await postEntered.open()
+            await postGate.wait()
+            return .success(makeItem(id: key.id))
+        }
         let get = Task { await h.model.loadDetail(scope: scope()) }
-        for _ in 0..<1000 where h.stub.count("item") < 2 { await Task.yield() }
+        await getEntered.wait()
+        posted.value = true
         let post = Task { await h.model.snooze() }
-        for _ in 0..<1000 where h.stub.count("snooze") == 0 { await Task.yield() }
+        await postEntered.wait()
         // POST を送っている間に、POST の前に始めた GET が返る。使うと、古い中身が出る
         await hold.open()
         await get.value
-        #expect(h.model.detail?.item.title != "古い")
-        await gate.open()
+        #expect(h.model.detail?.item.title == "t-i1")
+        await postGate.open()
         await post.value
+    }
+
+    // 別の項目への POST が返っても、今出している詳細とコメント欄の送り先を変えない。
+    // 詳細を一度空にすると、書きかけのコメント欄が作り直されてフォーカスが外れる。
+    // 続けて打った文字は 1 文字のキーとして効き、今の項目に回答が送られる（app.js:262-263）
+    @Test(arguments: ["answer", "reply"])
+    func postForOtherItemKeepsShownDetail(_ op: String) async {
+        let h = Harness()
+        let entered = TestGate(), gate = TestGate()
+        h.stub.answerHandler = { key, _, _, _, _ in
+            await entered.open()
+            await gate.wait()
+            return .success(makeItem(id: key.id, status: "answered"))
+        }
+        h.stub.replyHandler = { key, _ in
+            await entered.open()
+            await gate.wait()
+            return .success(makeItem(id: key.id))
+        }
+        await h.load()
+        h.model.drafts[k1] = "i1 への返事"
+        let post = Task { () -> Bool in
+            if op == "answer" { return await h.model.answer(action: "approve", choice: nil) }
+            return await h.model.reply()
+        }
+        await entered.wait()
+        #expect(h.model.busy.contains(k1))
+
+        // i1 の POST を送っている間に、i2 へ移り、r で差し戻しの欄に入った
+        h.model.select(k2)
+        await h.model.detailTask?.value
+        #expect(h.model.detail?.key == k2)
+        h.model.comment.mode = .reject
+        h.model.drafts[k2] = "書きかけ"
+        let assignments = h.model.detailAssignments
+
+        await gate.open()
+        let succeeded = await post.value
+        #expect(succeeded)
+        #expect(h.model.drafts[k1] == nil)
+        #expect(h.model.selection == k2)
+        #expect(h.model.detail?.key == k2)
+        // 一度でも空にしていたら、代入の回数が増える。i2 の読み直しは同じ中身なので置き換えない
+        #expect(h.model.detailAssignments == assignments)
+        #expect(h.model.comment.mode == .reject)
+        #expect(h.model.drafts[k2] == "書きかけ")
     }
 }

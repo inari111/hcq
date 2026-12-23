@@ -1,7 +1,7 @@
 import Testing
 @testable import HcqKit
 
-@Suite struct LoadGateTests {
+@Suite(.timeLimit(.minutes(1))) struct LoadGateTests {
     let a = ItemKey(org: "o", id: "a"), b = ItemKey(org: "o", id: "b")
     let scope = LoadGate.Scope(generation: 1, org: nil, view: .queue, showAll: false)
 
