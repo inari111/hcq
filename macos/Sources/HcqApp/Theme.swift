@@ -1,3 +1,4 @@
+import HcqKit
 import SwiftUI
 
 /// Web 版の色（internal/web/static/app.css:1-14）。明るい外観と暗い外観で値を変える。
@@ -59,9 +60,15 @@ struct Kbd: View {
 
 /// 丸い印（app.css:61-63、89、93 の tag）。
 struct Tag: View {
-    enum Kind { case plain, warn, ok, reply, queued }
     let text: String
-    var kind: Kind = .plain
+    var kind: TagStyle = .plain
+
+    init(text: String, kind: TagStyle = .plain) {
+        self.text = text
+        self.kind = kind
+    }
+
+    init(_ tag: (text: String, style: TagStyle)) { self.init(text: tag.text, kind: tag.style) }
 
     var body: some View {
         Text(verbatim: text)
@@ -76,7 +83,7 @@ struct Tag: View {
         switch kind {
         case .warn: AnyShapeStyle(Tint.ngText)
         case .ok: AnyShapeStyle(Tint.okText)
-        case .reply: AnyShapeStyle(Tint.accent)
+        case .accent: AnyShapeStyle(Tint.accent)
         case .queued: AnyShapeStyle(Tint.muted)
         case .plain: AnyShapeStyle(.primary)
         }
@@ -86,9 +93,43 @@ struct Tag: View {
         switch kind {
         case .warn: AnyShapeStyle(Tint.ngBackground)
         case .ok: AnyShapeStyle(Tint.okBackground)
-        case .reply: AnyShapeStyle(Tint.accentSoft)
+        case .accent: AnyShapeStyle(Tint.accentSoft)
         case .plain, .queued: AnyShapeStyle(.clear)
         }
+    }
+}
+
+/// 赤い地の注記（app.css:91 の undelivered）。
+struct WarningText: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(verbatim: text)
+            .foregroundStyle(Tint.ngText)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Tint.ngBackground, in: RoundedRectangle(cornerRadius: 8))
+    }
+}
+
+/// 使えるキーの案内。「キー 説明」の形の文を、最初の空白で分けて出す（app.js:325-330、783-787）。
+struct KeyHints: View {
+    let hints: [String]
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(hints, id: \.self) { hint in
+                let space = hint.firstIndex(of: " ") ?? hint.endIndex
+                HStack(spacing: 4) {
+                    Kbd(String(hint[..<space]))
+                    Text(verbatim: String(hint[space...]).trimmingCharacters(in: .whitespaces))
+                }
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(Tint.muted)
     }
 }
 
@@ -128,17 +169,4 @@ struct FlowLayout: Layout {
             lineHeight = max(lineHeight, size.height)
         }
     }
-}
-
-/// ja-JP の `toLocaleString` と同じ形（例 2026/11/12 9:05:07）。Web 版の日時の出し方に合わせる（app.js:270）。
-@MainActor
-enum JaDate {
-    private static let formatter: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "ja_JP")
-        f.dateFormat = "yyyy/M/d H:mm:ss"
-        return f
-    }()
-
-    static func string(_ d: Date) -> String { formatter.string(from: d) }
 }

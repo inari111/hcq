@@ -101,7 +101,66 @@ import Testing
     @Test func undecodableBodyIsDecodingError() async throws {
         let (c, _) = client(.response(status: 200, body: Data("not json".utf8)))
         let err = await #expect(throws: APIError.self) { _ = try await c.requests(org: nil, all: false) }
-        guard case .decoding? = err else { Issue.record("decoding でない: \(String(describing: err))"); return }
+        #expect(err == .decoding("JSON として読めない"))
+    }
+
+    // 読めなかった欄を、日本語の文と欄の名前で示す。Swift の英語のデバッグ文を画面に出さない
+    @Test(arguments: [
+        (#"{"plans":[{"org":"acme"}]}"#, "plans.0.path が無い"),
+        (#"{"plans":"x"}"#, "plans の型が違う"),
+        (#"{"plans":[null]}"#, "plans.0 が null"),
+    ])
+    func decodingErrorNamesFieldInJapanese(body: String, message: String) async throws {
+        let (c, _) = client(.response(status: 200, body: Data(body.utf8)))
+        let err = await #expect(throws: APIError.self) { _ = try await c.plans(org: nil, all: false) }
+        #expect(err == .decoding(message))
+    }
+
+    @Test(arguments: [
+        (URLError.Code.cannotConnectToHost, "hcq serve に接続できない"),
+        (.timedOut, "応答が時間内に来なかった"),
+        (.networkConnectionLost, "通信が途中で切れた"),
+        (.cancelled, "読み込みを取り消した"),
+        (.badURL, "通信に失敗した（URLError -1000）"),
+    ])
+    func transportErrorIsJapanese(code: URLError.Code, message: String) async throws {
+        let (c, _) = client(.failure(code))
+        let err = await #expect(throws: APIError.self) { _ = try await c.items(org: nil, all: false) }
+        #expect(err == .transport(message))
+    }
+
+    /// 経路・メソッド・本文の表。close と redeliver を取り違えても、応答の型は同じなので、型では分からない
+    @Test(arguments: [
+        ("snooze", "POST", "/api/orgs/acme/items/01ABC/snooze", #"{"minutes":60}"#),
+        ("brain", "POST", "/api/orgs/acme/items/01ABC/brain", "{}"),
+        ("redeliver_item", "POST", "/api/orgs/acme/items/01ABC/redeliver", "{}"),
+        ("request_close", "POST", "/api/orgs/a%20b/requests/r%2F1/close", "{}"),
+        ("request_redeliver", "POST", "/api/orgs/a%20b/requests/r%2F1/redeliver", "{}"),
+        ("item_detail", "GET", "/api/orgs/acme/items/01ABC", ""),
+        ("requests", "GET", "/api/requests?org=a%20b&all=1", ""),
+        ("plans", "GET", "/api/plans?org=a%20b&all=1", ""),
+        ("board", "GET", "/api/board?org=a%20b", ""),
+    ])
+    func routes(name: String, method: String, path: String, body: String) async throws {
+        let (c, port) = client(try golden(name))
+        switch name {
+        case "snooze": _ = try await c.snooze(key, minutes: 60)
+        case "brain": _ = try await c.toggleBrain(key)
+        case "redeliver_item": _ = try await c.redeliverItem(key)
+        case "request_close": _ = try await c.closeRequest(org: "a b", id: "r/1")
+        case "request_redeliver": _ = try await c.redeliverRequest(org: "a b", id: "r/1")
+        case "item_detail": _ = try await c.item(key)
+        case "requests": _ = try await c.requests(org: "a b", all: true)
+        case "plans": _ = try await c.plans(org: "a b", all: true)
+        case "board": _ = try await c.board(org: "a b")
+        default: Issue.record("表に無い: \(name)")
+        }
+        let sent = StubURLProtocol.requests(port: port)
+        #expect(sent.count == 1)
+        let one = try #require(sent.first)
+        #expect(one.request.httpMethod == method)
+        #expect(one.request.url?.absoluteString == "http://127.0.0.1:\(port)\(path)")
+        #expect(String(decoding: one.body, as: UTF8.self) == body)
     }
 
     @Test func noResponseIsUnknownResult() async throws {

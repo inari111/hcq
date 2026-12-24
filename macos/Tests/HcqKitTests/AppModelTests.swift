@@ -70,12 +70,24 @@ private struct Harness {
             asked.value.append(org)
             return .success(makeItemsResponse(jsons: [makeItemJSON(org: "acme", id: "a1")], orgs: ["acme", "beta"]))
         }
+        let progress = Box<[String]>([])
+        h.stub.requestsHandler = { org, _ in
+            progress.value.append("requests \(org ?? "all")")
+            return .success(makeRequestsResponse([makeRequestJSON(org: "acme")]))
+        }
+        h.stub.plansHandler = { org, _ in
+            progress.value.append("plans \(org ?? "all")")
+            return .success(makePlansResponse([makePlanJSON()]))
+        }
         await h.model.setOrg("acme")
         #expect(h.model.org == "acme")
         #expect(asked.value == ["acme"])
+        #expect(progress.value.sorted() == ["plans acme", "requests acme"])
+        #expect(h.model.requests.list.count == 1)
+        #expect(h.model.plans.plans.count == 1)
         #expect(h.model.queue.items.map(\.id) == ["a1"])
         #expect(h.defaults.string(forKey: "lastOrg") == "acme")
-        // 段階 3、4 で、requests・plans・board も読むことを確かめる
+        // 段階 4 で、board も読むことを確かめる
     }
 
     @Test func savedOrgMissingFallsBackToAll() async {
@@ -100,6 +112,9 @@ private struct Harness {
         await wired.model.connected(wired.stub, generation: 1)
         #expect(asked.value == [nil, "acme"])
         #expect(wired.model.org == "acme")
+        // 進行中は hc か rex を呼ぶので、org が決まるまで読まない
+        #expect(wired.stub.count("requests") == 1)
+        #expect(wired.stub.count("plans") == 1)
 
         // 最初の一覧を読めなかったときは、org の一覧が分からないので戻さない。次に読めた回で戻す
         let retried = Harness(saved: ["lastOrg": "acme"])
@@ -304,14 +319,221 @@ private struct Harness {
         defer { h.cleanUp() }
         await h.model.connected(h.stub, generation: 1)
         let asked = Box<[String?]>([])
+        // 進行中とキューは同時に読む。進行中が無い org に読みに行ったあとで、キューの 404 が返る順にする
+        let requestsAsked = TestGate()
         h.stub.itemsHandler = { org, _ in
             asked.value.append(org)
-            if org == "gone" { return .failure(.notFound("キューが無い")) }
+            if org == "gone" {
+                await requestsAsked.wait()
+                return .failure(.notFound("キューが無い"))
+            }
             return .success(makeItemsResponse(jsons: [makeItemJSON(id: "i1")]))
         }
+        let progress = Box<[String?]>([])
+        h.stub.requestsHandler = { org, _ in
+            progress.value.append(org)
+            await requestsAsked.open()
+            return org == "gone" ? .failure(.notFound("キューが無い")) : .success(makeRequestsResponse([makeRequestJSON()]))
+        }
         await h.model.setOrg("gone")
+        await h.model.fallbackTask?.value
+        // 進行中とプランも、戻した範囲で読み直す。次の回を待つと、無くなった org の中身が残る
+        #expect(progress.value == ["gone", nil])
+        #expect(h.model.requests.list.count == 1)
+        #expect(h.model.requests.loadError == nil)
         #expect(h.model.org == nil)
         #expect(asked.value == ["gone", nil])
         #expect(h.model.queue.items.map(\.id) == ["i1"])
+    }
+
+    // 設計 8.7 節: 進行中は 10 秒、プランは 30 秒ごと
+    @Test func tickReadsProgress() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        await h.model.connected(h.stub, generation: 1)
+        #expect(h.stub.count("requests") == 1)
+        #expect(h.stub.count("plans") == 1)
+        await h.model.tick(second: 10)
+        #expect(h.stub.count("requests") == 2)
+        #expect(h.stub.count("plans") == 1)
+        await h.model.tick(second: 30)
+        #expect(h.stub.count("requests") == 3)
+        #expect(h.stub.count("plans") == 2)
+        h.model.stop()
+        await h.model.tick(second: 30)
+        #expect(h.stub.count("requests") == 3)
+    }
+
+    // 進行中は hc か rex を呼ぶので遅い。待たせると、キューが出ない
+    @Test func slowRequestsDoNotDelayQueue() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        let entered = TestGate(), gate = TestGate()
+        h.stub.requestsHandler = { _, _ in
+            await entered.open()
+            await gate.wait()
+            return .success(makeRequestsResponse([]))
+        }
+        let connect = Task { await h.model.connected(h.stub, generation: 1) }
+        await entered.wait()
+        while h.model.queue.detail == nil { await Task.yield() }
+        #expect(!h.model.requests.loaded)
+        await gate.open()
+        await connect.value
+        #expect(h.model.requests.loaded)
+    }
+
+    // j / k と Tab は、出している表示の一覧にだけ効く
+    @Test func moveAndToggleFollowView() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        let asked = Box<[String]>([])
+        h.stub.requestsHandler = { _, all in
+            asked.value.append("requests \(all)")
+            return .success(makeRequestsResponse([makeRequestJSON(id: "r1"), makeRequestJSON(id: "r2")]))
+        }
+        h.stub.plansHandler = { _, all in
+            asked.value.append("plans \(all)")
+            return .success(makePlansResponse([makePlanJSON("/a"), makePlanJSON("/b")]))
+        }
+        await h.model.connected(h.stub, generation: 1)
+        asked.value = []
+
+        await h.model.setView(.requests)
+        h.model.move(1)
+        #expect(h.model.requests.selection == "alpha/r2")
+        #expect(h.model.plans.selection == "/a")
+        await h.model.toggleShowAll()
+        #expect(asked.value == ["requests true"])
+
+        await h.model.setView(.plans)
+        h.model.move(1)
+        #expect(h.model.plans.selection == "/b")
+        await h.model.toggleShowAll()
+        #expect(asked.value == ["requests true", "plans true"])
+        #expect(!h.model.queue.showAll)
+        #expect(h.defaults.string(forKey: "lastView") == "plans")
+    }
+
+    // キューに戻ったら、読み直した詳細が出るまで、項目への操作を受け付けない（app.js:560）
+    @Test func returningToQueueDropsOldDetail() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        await h.model.connected(h.stub, generation: 1)
+        #expect(h.model.queue.detailMatchesSelection)
+        await h.model.setView(.requests)
+        let entered = TestGate(), gate = TestGate()
+        h.stub.itemsHandler = { _, _ in
+            await entered.open()
+            await gate.wait()
+            return .success(makeItemsResponse(jsons: [makeItemJSON(org: "acme", id: "i1")], orgs: ["acme"]))
+        }
+        let back = Task { await h.model.setView(.queue) }
+        await entered.wait()
+        #expect(!h.model.queue.detailMatchesSelection)
+        await gate.open()
+        await back.value
+        #expect(h.model.queue.detailMatchesSelection)
+    }
+
+    // 紐づいた項目を開くと、キューに移ってその項目を選ぶ。open でなければ「…も表示」を入れる（app.js:834-841）
+    @Test(arguments: [("open", false), ("answered", true)])
+    func openItemMovesToQueue(status: String, showAll: Bool) async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        let asked = Box<[Bool]>([])
+        h.stub.itemsHandler = { _, all in
+            asked.value.append(all)
+            return .success(makeItemsResponse(jsons: ["i1", "i2"].map { makeItemJSON(org: "acme", id: $0) }, orgs: ["acme"]))
+        }
+        await h.model.connected(h.stub, generation: 1)
+        await h.model.setView(.requests)
+        asked.value = []
+        await h.model.openItem(makeItem(org: "acme", id: "i2", status: status))
+        #expect(h.model.view == .queue)
+        #expect(asked.value == [showAll])
+        #expect(h.model.queue.showAll == showAll)
+        #expect(h.model.queue.selection == ItemKey(org: "acme", id: "i2"))
+        #expect(h.model.queue.detail?.key.id == "i2")
+    }
+
+    // 設計 6.5 節: 依頼を閉じる POST の応答も待つ
+    @Test func waitForPostsIncludesRequests() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        h.stub.requestsHandler = { _, _ in .success(makeRequestsResponse([makeRequestJSON()])) }
+        await h.model.connected(h.stub, generation: 1)
+        let entered = TestGate(), gate = TestGate()
+        h.stub.closeHandler = { org, id in
+            await entered.open()
+            await gate.wait()
+            return .success(makeRequest(org: org, id: id))
+        }
+        let post = Task { await h.model.requests.close(makeRequestView()) }
+        await entered.wait()
+        h.model.stop()
+        let waited = Box(false)
+        let wait = Task { await h.model.waitForPosts(); waited.value = true }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(!waited.value)
+        await gate.open()
+        await post.value
+        await wait.value
+        #expect(waited.value)
+    }
+
+    // 起動し直したら、前のプロセスで読んだ依頼とプランを捨てる（設計 6.6 節）
+    @Test func disconnectDropsProgress() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        h.stub.requestsHandler = { _, _ in .success(makeRequestsResponse([makeRequestJSON()])) }
+        h.stub.plansHandler = { _, _ in .success(makePlansResponse([makePlanJSON()])) }
+        await h.model.connected(h.stub, generation: 1)
+        #expect(h.model.requests.selected != nil)
+        #expect(h.model.plans.selected != nil)
+        h.model.disconnected()
+        #expect(h.model.requests.selected == nil)
+        #expect(h.model.plans.selected == nil)
+        await h.model.requests.close(makeRequestView())
+        #expect(h.stub.count("close") == 0)
+    }
+
+    // つなぎ直しても、選んでいた依頼とプランを選んだままにする。hcq serve を起動し直すたびに、先頭に戻さないため
+    @Test func reconnectKeepsSelectedRequestAndPlan() async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        h.stub.requestsHandler = { _, _ in
+            .success(makeRequestsResponse([makeRequestJSON(id: "r1"), makeRequestJSON(id: "r2")]))
+        }
+        h.stub.plansHandler = { _, _ in .success(makePlansResponse([makePlanJSON("/a"), makePlanJSON("/b")])) }
+        await h.model.connected(h.stub, generation: 1)
+        h.model.requests.select("alpha/r2")
+        h.model.plans.select("/b")
+        h.model.disconnected()
+        #expect(h.model.requests.list.isEmpty)
+        #expect(h.model.plans.plans.isEmpty)
+
+        await h.model.connected(h.stub, generation: 2)
+        #expect(h.model.requests.selected?.key == "alpha/r2")
+        #expect(h.model.plans.selected?.path == "/b")
+    }
+
+    // 前に開いていた表示に戻す。まだ画面が無い board では、何も出ない画面にせず、キューを出す
+    @Test(arguments: [("requests", AppView.requests), ("plans", .plans), ("board", .queue)])
+    func savedViewIsRestored(saved: String, view: AppView) {
+        let h = Harness(saved: ["lastView": saved])
+        defer { h.cleanUp() }
+        #expect(h.model.view == view)
+    }
+
+    // 進行中とプランの 403 でも、hcq serve を起動し直す案内を出す（設計 7.2 節）
+    @Test(arguments: ["requests", "plans"])
+    func forbiddenFromProgress(route: String) async {
+        let h = Harness()
+        defer { h.cleanUp() }
+        if route == "requests" { h.stub.requestsHandler = { _, _ in .failure(.forbidden("")) } }
+        else { h.stub.plansHandler = { _, _ in .failure(.forbidden("")) } }
+        await h.model.connected(h.stub, generation: 1)
+        #expect(h.model.forbidden)
     }
 }
