@@ -445,6 +445,9 @@ func (m Model) detailView(w, h int) string {
 		if a.Choice != "" {
 			s += " " + a.Choice
 		}
+		if a.ByAgent() {
+			s += "（エージェントが記録）"
+		}
 		if a.Comment != "" {
 			s += " — " + a.Comment
 		}

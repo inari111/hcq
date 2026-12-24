@@ -1,6 +1,7 @@
 package deliver
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -45,5 +46,23 @@ func TestMessageTruncatesLabelAndFrom(t *testing.T) {
 	}
 	if n := strings.Count(msg, "い"); n != fromLimit {
 		t.Errorf("from が %d 字", n)
+	}
+}
+
+// 司令塔が、ユーザーの承認とエージェントの記録を取り違えないように、出どころを文に書く
+func TestMessageShowsAgentAnswer(t *testing.T) {
+	svc, fs, it := setup(t)
+	if _, err := svc.Answer(context.Background(), "acme", it.ID, queue.Answer{Action: "choose", Choice: "B", Via: queue.ViaAgent}); err != nil {
+		t.Fatal(err)
+	}
+	msg := fs.sent[0]
+	if !strings.Contains(msg, "hcq "+it.ID+" に回答: choose B（案 B）（エージェントの環境から") {
+		t.Fatalf("msg = %s", msg)
+	}
+	for _, via := range []string{"tui", "web", "cli", ""} {
+		it.Answer = &queue.Answer{Action: "choose", Choice: "B", Via: via}
+		if msg := Message(it, ""); strings.Contains(msg, "エージェント") {
+			t.Errorf("via %q: %s", via, msg)
+		}
 	}
 }

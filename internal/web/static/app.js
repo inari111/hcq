@@ -235,7 +235,7 @@ function renderItemDetail() {
 
   if (it.answer) {
     const a = it.answer;
-    d.append(el("p", { class: "answer" }, `回答: ${a.action}${a.choice ? " " + a.choice : ""}${a.comment ? " — " + a.comment : ""}（${a.via || ""} ${new Date(a.at).toLocaleString("ja-JP")}）`));
+    d.append(el("p", { class: "answer" }, `回答: ${a.action}${a.choice ? " " + a.choice : ""}${a.comment ? " — " + a.comment : ""}（${a.via === "cli-agent" ? "エージェントが hcq answer で記録" : a.via || ""} ${new Date(a.at).toLocaleString("ja-JP")}）`));
   }
   const note = deliveryNote(it);
   if (note) d.append(note);

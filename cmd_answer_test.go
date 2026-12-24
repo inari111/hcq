@@ -10,6 +10,44 @@ import (
 	"github.com/inari111/hcq/internal/queue"
 )
 
+func TestAnswerRecordsAgent(t *testing.T) {
+	for name, c := range map[string]struct {
+		claudecode, from string
+		agent            bool
+	}{
+		"ユーザーの端末":     {"", "", false},
+		"Claude Code": {"1", "", true},
+		"HCQ_FROM":    {"", "acme-worker", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setRexEnv(t)
+			st, err := (&where{org: "acme"}).store()
+			if err != nil {
+				t.Fatal(err)
+			}
+			it, err := st.Add(queue.AddInput{Type: "commit", Priority: "P1", Area: "blog", From: "acme", Title: "コミットしてよいか"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("CLAUDECODE", c.claudecode)
+			t.Setenv("HCQ_FROM", c.from)
+			capture(t, func() error { return run([]string{"answer", it.ID, "--org", "acme", "--action", "approve"}) })
+			out := capture(t, func() error { return run([]string{"get", it.ID, "--org", "acme"}) })
+			if got := strings.Contains(out, "エージェント"); got != c.agent || !strings.Contains(out, "\n回答: approve（") {
+				t.Errorf("get:\n%s", out)
+			}
+			out = capture(t, func() error { return run([]string{"get", it.ID, "--org", "acme", "--json"}) })
+			var got queue.Item
+			if err := json.Unmarshal([]byte(out), &got); err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]string{true: "cli-agent", false: "cli"}[c.agent]; got.Answer.Via != want {
+				t.Errorf("via = %q（%q のはず）", got.Answer.Via, want)
+			}
+		})
+	}
+}
+
 // writeItem は、入口の確かめを通っていない項目（古い項目と、直接書かれた item.json）を置く
 func writeItem(t *testing.T, st *queue.Store, id string, edit func(*queue.Item), body string) {
 	t.Helper()

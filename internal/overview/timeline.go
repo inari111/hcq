@@ -104,6 +104,9 @@ func answerEvent(it queue.Item, a queue.Answer, ref string) Event {
 		}
 	}
 	e := Event{At: a.At, Kind: EventAnswer, Who: "あなた", Item: it.ID, Ref: ref}
+	if a.ByAgent() {
+		e.Who = "エージェント"
+	}
 	// 届いたかはコメントより前に置く（1 行に収まらずに切れても見えるように）
 	if d := it.Delivery; d != nil {
 		switch d.State {

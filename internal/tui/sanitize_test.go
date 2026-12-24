@@ -89,3 +89,26 @@ func TestRequestPaneDropsControlChars(t *testing.T) {
 	}
 	checkNoHidden(t, m.render())
 }
+
+// TUI はエージェントと同じ環境変数の付いた環境で動くことがあるが、キーを押すのはユーザー
+func TestTUIAnswerIsNotAgent(t *testing.T) {
+	t.Setenv("CLAUDECODE", "1")
+	t.Setenv("HCQ_FROM", "acme")
+	m, fs, st, it := setup(t, 120, 40)
+	step(t, m, runes("1"))
+	if got, _, _ := st.Get(it.ID); got.Answer == nil || got.Answer.Via != "tui" || strings.Contains(fs.sent[0], "エージェント") {
+		t.Fatalf("回答 = %+v 文 = %v", got.Answer, fs.sent)
+	}
+}
+
+func TestDetailShowsAgentAnswer(t *testing.T) {
+	m, _, st, it := setup(t, 120, 40)
+	if _, err := st.Answer(it.ID, queue.Answer{Action: "choose", Choice: "A", Via: "cli-agent"}); err != nil {
+		t.Fatal(err)
+	}
+	m.showAll = true
+	m = reload(t, m)
+	if !strings.Contains(m.plain(), "回答: choose A（エージェントが記録）") {
+		t.Fatalf("出どころが無い:\n%s", m.plain())
+	}
+}

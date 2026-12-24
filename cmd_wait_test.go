@@ -58,6 +58,8 @@ func setRexEnv(t *testing.T) string {
 	// Rex で動く org では hc send を呼ばない。呼ぶ経路が残っていたら、本物の hc ではなく、起動の失敗になるようにする
 	t.Setenv("PATH", t.TempDir())
 	t.Setenv("HCQ_FROM", "")
+	// テストを Claude Code から実行しても、hcq answer をユーザーの回答として扱わせる
+	t.Setenv("CLAUDECODE", "")
 	return root
 }
 

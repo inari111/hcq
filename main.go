@@ -31,7 +31,7 @@ const usage = `hcq - 判断キュー
   hcq ls      未回答の項目を一覧する（--all / --from <名前> / --status <状態> / --turn user|agent / --json）
   hcq get     項目を 1 件読む（hcq get <id> [--json]）。Rex で動く org では、HCQ_FROM が項目の from と同じなら、回答・コメントを読んだことにする
   hcq close   回答を処理し終えたことを書く（hcq close <id>）
-  hcq answer  CLI から回答する（hcq answer <id> --action <回答> [--choice K] [--comment 文]）
+  hcq answer  CLI から回答する（hcq answer <id> --action <回答> [--choice K] [--comment 文]）。環境変数 CLAUDECODE か HCQ_FROM があれば、エージェントが記録した回答として残す
   hcq redeliver  届いていない回答・打ち返しを送り直す（hcq redeliver [<id>]）。Rex で動く org では、待ち受けがもう一度知らせるように戻す
   hcq reply   打ち返しに返事をする（AI が使う。hcq reply <id> --message 文 [--summary / --option / --recommend / --body-file]）
   hcq tui     ターミナルの画面を開く。org の指定が無ければ全 org（all）から始める（--layout auto|wide|column、--plans でプランの区画も出す）
@@ -397,7 +397,11 @@ func cmdGet(args []string) error {
 		if a.Choice != "" {
 			fmt.Printf(" %s", a.Choice)
 		}
-		fmt.Printf("（%s, %s）\n", a.Via, a.At.Local().Format("2006-01-02 15:04"))
+		via := a.Via
+		if a.ByAgent() {
+			via = "エージェントが hcq answer で記録"
+		}
+		fmt.Printf("（%s, %s）\n", via, a.At.Local().Format("2006-01-02 15:04"))
 		if a.Comment != "" {
 			fmt.Printf("コメント:\n%s\n", indent(a.Comment))
 		}
@@ -451,6 +455,9 @@ func cmdAnswer(args []string) error {
 		return err
 	}
 	a.Via = "cli"
+	if agentEnv() {
+		a.Via = queue.ViaAgent
+	}
 	it, err := svc.Answer(context.Background(), org, id, a)
 	if err != nil {
 		return err
@@ -463,8 +470,15 @@ func cmdAnswer(args []string) error {
 		fmt.Print("。司令塔には、待ち受け（hcq wait）が知らせる")
 	}
 	fmt.Println("）")
+	if a.ByAgent() {
+		fmt.Println("エージェントの環境（CLAUDECODE か HCQ_FROM がある）で実行したので、エージェントが記録した回答として残した")
+	}
 	return nil
 }
+
+// agentEnv は、エージェントの環境で動いているかを返す。CLAUDECODE は Claude Code が子プロセスに付け、
+// HCQ_FROM は司令塔の設定で付ける。ユーザーのシェルには、どちらも入らない
+func agentEnv() bool { return os.Getenv("CLAUDECODE") != "" || os.Getenv("HCQ_FROM") != "" }
 
 func cmdRedeliver(args []string) error {
 	fs, w := newFlags("redeliver")

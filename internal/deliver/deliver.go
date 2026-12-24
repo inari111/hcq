@@ -77,6 +77,10 @@ func message(it queue.Item, ref, head string) string {
 		}
 		fmt.Fprintf(&b, " %s（%s）", phrase(a.Choice, keyLimit), phrase(label, labelLimit))
 	}
+	// コメントより前に置く。司令塔が、ユーザーの承認と取り違えて先に進まないようにする
+	if a.ByAgent() {
+		b.WriteString("（エージェントの環境から hcq answer で記録された。ユーザー本人の回答かを確かめる）")
+	}
 	if a.Comment != "" {
 		fmt.Fprintf(&b, "。コメント: %s", sentence(a.Comment))
 	} else {

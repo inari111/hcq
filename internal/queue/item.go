@@ -54,12 +54,19 @@ type Answer struct {
 	Action  string    `json:"action"`
 	Choice  string    `json:"choice,omitempty"`
 	Comment string    `json:"comment,omitempty"`
-	Via     string    `json:"via,omitempty"` // tui / web / cli
+	Via     string    `json:"via,omitempty"` // tui / web / cli / cli-agent（ViaAgent）
 	At      time.Time `json:"at"`
 	// Seen は、回答した人が見ていた詳細のやり取りの件数。AI は項目を直すとき必ずやり取りに 1 件足すので、
 	// 件数が今と違えば、見ていない中身に回答しようとしている。nil なら確かめない。記録には書かない
 	Seen *int `json:"-"`
 }
+
+// ViaAgent は、エージェントの環境で実行された hcq answer の Via。
+// 新しい欄を足さずに Via の値で表すのは、古いバイナリが item.json を書き戻すときに、知らない欄を消すため
+const ViaAgent = "cli-agent"
+
+// ByAgent は、エージェントが記録した回答かを返す
+func (a Answer) ByAgent() bool { return a.Via == ViaAgent }
 
 type Delivery struct {
 	State    string    `json:"state"`
