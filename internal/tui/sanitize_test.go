@@ -90,6 +90,30 @@ func TestRequestPaneDropsControlChars(t *testing.T) {
 	checkNoHidden(t, m.render())
 }
 
+// AI が選択肢を直した直後に押したキーを、見ていない中身への回答にしない
+func TestAnswerRefusedWhenItemChanged(t *testing.T) {
+	m, fs, st, it := setup(t, 120, 40)
+	if _, err := st.AgentReply(it.ID, queue.ReplyInput{Message: "直した", Options: []queue.Option{{Key: "A", Label: "新しい案"}, {Key: "B", Label: "移す"}}}); err != nil {
+		t.Fatal(err)
+	}
+	next, cmd := m.Update(runes("1"))
+	done := cmd().(doneMsg)
+	if got, _, _ := st.Get(it.ID); got.Status != queue.StatusOpen || len(fs.sent) != 0 {
+		t.Fatalf("見ていない中身に回答した: %+v", got.Answer)
+	}
+	if !strings.Contains(done.text, "AI が項目を直した") || !done.reload {
+		t.Fatalf("done = %+v", done)
+	}
+	m = reload(t, step(t, next.(Model), done))
+	if !strings.Contains(m.plain(), "新しい案") {
+		t.Fatalf("詳細を読み直していない:\n%s", m.plain())
+	}
+	m = step(t, m, runes("1"))
+	if got, _, _ := st.Get(it.ID); got.Status != queue.StatusAnswered {
+		t.Fatalf("読み直したあとに回答できない: %q", m.status)
+	}
+}
+
 // TUI はエージェントと同じ環境変数の付いた環境で動くことがあるが、キーを押すのはユーザー
 func TestTUIAnswerIsNotAgent(t *testing.T) {
 	t.Setenv("CLAUDECODE", "1")

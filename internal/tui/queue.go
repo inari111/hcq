@@ -236,11 +236,16 @@ func (m Model) answer(action, choice string) (tea.Model, tea.Cmd) {
 	it := m.detail
 	comment := m.drafts[itemKey(it.Org, it.ID)]
 	org, id := it.Org, it.ID
+	// 画面に出していたやり取りの件数。その後に AI が項目を直していたら、見ていない中身への回答になるので断らせる
+	seen := len(it.Thread)
 	m.busy = true
 	m.status = "送っている…"
 	return m, func() tea.Msg {
-		got, err := m.svc.Answer(context.Background(), org, id, queue.Answer{Action: action, Choice: choice, Comment: comment, Via: "tui"})
+		got, err := m.svc.Answer(context.Background(), org, id, queue.Answer{Action: action, Choice: choice, Comment: comment, Via: "tui", Seen: &seen})
 		switch {
+		case errors.Is(err, queue.ErrChanged):
+			// 一覧を読み直すと、選んでいる項目の詳細も読み直す
+			return doneMsg{text: err.Error(), reload: true}
 		case errors.Is(err, queue.ErrAlreadyAnswered):
 			return doneMsg{text: "ほかの画面で回答済み", reload: true}
 		case err != nil:
