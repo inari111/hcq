@@ -66,7 +66,8 @@ async function loadList() {
   try {
     const data = await api(`/api/items?${q}`);
     if (org !== state.org) return; // 切り替える前に読み始めた一覧
-    state.items = data.items;
+    state.queueSource = data.items;
+    orderQueue();
     state.orgs = data.orgs;
     state.queueOrgs = data.queue_orgs || data.orgs;
     renderWaitStopped(data.wait_stopped || []);
@@ -110,12 +111,17 @@ function switchOrg(delta) {
   setOrg(scopes[(i + delta + scopes.length) % scopes.length]);
 }
 
+$("#orgs").onchange = (ev) => { setOrg(ev.target.value); ev.target.blur(); };
+$(".hint").onclick = () => $("#help").showModal();
+
 function renderOrgs() {
   const nav = $("#orgs");
-  nav.replaceChildren();
-  for (const o of ["", ...state.orgs]) {
-    nav.append(el("button", { type: "button", class: o === state.org ? "sel" : "", "aria-pressed": String(o === state.org), onclick: () => setOrg(o) }, o || "all"));
+  const orgs = ["", ...state.orgs];
+  if (state.org && !orgs.includes(state.org)) orgs.push(state.org);
+  if (nav.length !== orgs.length || orgs.some((org, i) => nav.options[i].value !== org)) {
+    nav.replaceChildren(...orgs.map(org => el("option", { value: org }, org || "すべての org")));
   }
+  nav.value = state.org;
   document.title = `hcq · ${state.org || "all"}`;
 }
 
@@ -170,22 +176,53 @@ function deliveryNote(it) {
   return null;
 }
 
+// 先頭の項目が優先度の高い org から並べ、移動・回答後の選択もこの順にする。
+state.grouped = params.get("order") !== "priority";
+state.queueSource = [];
+function orderQueue() {
+  state.groups = new Map();
+  for (const it of state.queueSource) {
+    if (!state.groups.has(it.org)) state.groups.set(it.org, []);
+    state.groups.get(it.org).push(it);
+  }
+  state.items = state.grouped ? [...state.groups.values()].flat() : state.queueSource;
+}
+
+function setQueueOrder(grouped) {
+  state.grouped = grouped;
+  const url = new URL(location.href);
+  if (grouped) url.searchParams.delete("order");
+  else url.searchParams.set("order", "priority");
+  history.replaceState(null, "", url);
+  orderQueue();
+  renderList();
+}
+
 function renderList() {
   if (state.view === "board") return renderBoard();
   if (state.view === "requests") return renderRequestList();
   if (state.view === "plans") return renderPlanList();
   const list = $("#list");
   list.replaceChildren();
+  list.append(el("div", { class: "queue-tools" },
+    el("strong", {}, "確認事項"),
+    ...[[true, "org 別"], [false, "優先度順"]].map(([grouped, label]) =>
+      el("button", { type: "button", "aria-pressed": String(grouped === state.grouped),
+        onclick: () => setQueueOrder(grouped) }, label))));
   if (state.items.length === 0) {
     const noQueue = state.org && state.queueOrgs && !state.queueOrgs.includes(state.org);
     list.append(el("p", { class: "empty pad" }, noQueue ? `${state.org} はキューを使っていない` : "キューは空です"));
     return;
   }
   for (const it of state.items) {
+    const group = state.groups.get(it.org);
+    if (state.grouped && group[0] === it) {
+      list.append(el("h2", { class: "queue-org" }, it.org, el("span", {}, String(group.length))));
+    }
     const row = el("div", { class: `row${keyOf(it) === state.sel ? " sel" : ""}${it.status !== "open" ? " done" : ""}${it.turn === "agent" ? " theirs" : ""}`, onclick: () => select(keyOf(it)) },
       el("div", { class: "meta" },
         el("span", { class: `pri ${it.priority}` }, it.priority),
-        state.org ? null : el("span", { class: "org" }, it.org),
+        state.grouped || state.org ? null : el("span", { class: "org" }, it.org),
         el("span", {}, it.type),
         el("span", {}, it.area),
         it.status !== "open" ? el("span", { class: "tag" }, it.status) : null,
@@ -194,6 +231,7 @@ function renderList() {
         deliveryTag(it),
         it.brain ? el("span", { class: "tag" }, "brain") : null),
       el("div", { class: "title" }, it.title));
+    row.prepend(el("span", { class: "type-icon" }, icon(it.type)));
     list.append(row);
   }
   revealSel(list, ".row.sel", state.sel);
@@ -204,7 +242,7 @@ function renderList() {
 // 一覧は一定の間隔で読み直して描き直すので、そのたびに動かすと、スクロールして下のほうの行（新しい項目は同じ優先度の中で下に並ぶ）を
 // 見ていても、選んでいる行のところへ戻される
 function revealSel(list, selector, key) {
-  const shown = [state.view, state.org, key, state.showAll, state.req.all, state.plan.all, state.board.foldOpen, state.board.open].join(" ");
+  const shown = [state.view, state.org, state.grouped, key, state.showAll, state.req.all, state.plan.all, state.board.foldOpen, state.board.open].join(" ");
   const row = list.querySelector(selector);
   if (!row || list.dataset.revealed === shown) return;
   list.dataset.revealed = shown;
@@ -289,7 +327,7 @@ function renderItemDetail() {
     if (it.primary_action) keys.push(`a ${it.primary_action}`);
     if (it.negative_action) keys.push(`r ${it.negative_action}`);
     keys.push("m AI に返す", "c コメント", "s 後回し");
-    d.append(el("p", { class: "actions" }, keys.join(" · ")));
+    d.append(el("p", { class: "actions" }, ...keys.map(key => el("span", {}, el("kbd", {}, key.split(" ")[0]), key.slice(key.indexOf(" ") + 1)))));
     // コメント欄は、キーを押さなくても書けるように最初から出す。フォーカスは当てない。
     // 当てると、項目を開いた直後の j・k・a などが、キーではなく文字として欄に入るため
     const dk = keyOf(it);
@@ -383,9 +421,11 @@ async function answer(action, choice) {
     // ボードでは、回答したカードを選んだまま読み直す（カードは作業中か要確認の列に移る）
     if (state.view === "board") { state.detail = null; itemChanged(); return; }
     const i = state.items.findIndex((x) => keyOf(x) === dk);
+    // 回答で org の順番が変わっても、直前に見えていた次の項目へ進む。
+    const next = state.items[i + 1] ?? state.items[i - 1];
+    if (!state.showAll && state.sel === dk && next) state.sel = keyOf(next);
     state.detail = null;
     await loadList();
-    if (!state.showAll && state.items.length) select(keyOf(state.items[Math.min(i, state.items.length - 1)]));
   } catch (e) {
     toast(e.message);
     if (e.status === 409) loadList(); // 回答済みか、AI が直した。loadList が詳細も読み直す
@@ -451,7 +491,7 @@ function onCommentKey(ev) {
 }
 
 document.addEventListener("keydown", async (ev) => {
-  if (ev.target.tagName === "TEXTAREA" || ev.target.tagName === "INPUT" || ev.isComposing) return;
+  if (ev.target.matches?.("textarea, input, select") || ev.isComposing) return;
   if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
   const it = state.detail;
   const k = ev.key;
@@ -527,6 +567,26 @@ function switchView(delta) {
   setView(VIEWS[(i + delta + VIEWS.length) % VIEWS.length][0]);
 }
 
+const paths = {
+  queue: "M3 13V5h18v14H3z M3 13h5l2 3h4l2-3h5",
+  requests: "M12 3a9 9 0 1 1-9 9 M12 7v5l3 2 M4 8l1-1 M8 4l1-.5",
+  plans: "M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h3",
+  board: "M3 4h18v16H3z M9 4v16 M15 4v16",
+  decision: "M12 3v6 M5 19v-6l7-4 7 4v6 M2 16l3 3 3-3 M16 16l3 3 3-3",
+  review: "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M8 12l3 3 5-6",
+  fyi: "M3 12a9 9 0 1 0 18 0 9 9 0 1 0-18 0 M12 11v5 M12 7v.5",
+  action: "M4 6l6 6-6 6 M12 18h8",
+};
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", paths[name] || paths.action);
+  svg.append(path);
+  return svg;
+}
+
 function renderViews() {
   const counts = {
     queue: state.items.filter((i) => i.status === "open").length,
@@ -537,8 +597,9 @@ function renderViews() {
   const nav = $("#views");
   nav.replaceChildren();
   for (const [v, label] of VIEWS) {
-    nav.append(el("button", { type: "button", class: v === state.view ? "sel" : "", "aria-pressed": String(v === state.view), onclick: () => setView(v) }, `${label} ${counts[v]}`));
+    nav.append(el("button", { type: "button", class: v === state.view ? "sel" : "", "aria-pressed": String(v === state.view), onclick: () => setView(v) }, icon(v), label, el("span", {}, String(counts[v]))));
   }
+  $("#view-title").textContent = VIEWS.find(([v]) => v === state.view)[1];
   const labels = { queue: "回答済み・後回しも表示", requests: "閉じた依頼も表示", plans: "終わったプランも表示", board: "後回しにしたものも表示" };
   $("#show-all-label").textContent = labels[state.view];
   $("#show-all").checked = state.view === "queue" ? state.showAll : state.view === "requests" ? state.req.all : state.view === "board" ? state.board.foldOpen : state.plan.all;
@@ -723,7 +784,7 @@ function renderRequestDetail(r = selRequest()) {
   if (r.state !== "done" && r.state !== "dropped") keys.push("x 閉じる（司令塔に知らせる）");
   if (r.delivery?.state === "undelivered") keys.push("d 送り直す");
   if (r.children.some((c) => c.state === "live")) keys.push(r.children_from === "rex" ? "y 子の画面を読むコマンド（rex capture）をコピー" : "y 子に入るコマンドをコピー");
-  if (keys.length) d.append(el("p", { class: "actions" }, keys.join(" · ")));
+  if (keys.length) d.append(el("p", { class: "actions" }, ...keys.map(key => el("span", {}, el("kbd", {}, key.split(" ")[0]), key.slice(key.indexOf(" ") + 1)))));
   if (r.timeline?.length) d.append(...renderTimeline(r));
 }
 
@@ -930,6 +991,7 @@ async function loadBoard() {
 // layout は、ボードのときに一覧の欄を横いっぱいに使い、詳細を開いているときだけ右に詳細を出す
 function layout() {
   const main = $("main");
+  main.classList.toggle("queue-view", state.view === "queue");
   main.classList.toggle("board-view", state.view === "board");
   main.classList.toggle("board-open", state.view === "board" && state.board.open);
   // 詳細を開く・閉じると一覧の幅が変わり、カードの高さも変わるので、選んだカードが一覧の外へずれることがある
@@ -1140,9 +1202,10 @@ function renderBoard() {
 // cardEl はカード 1 枚。上の行に org・種類・時刻、題、理由、すること、待っている項目、動いている子、プランの進み具合。
 // 終わっていない依頼のカードには、マウスを乗せると出る「完了」ボタンを付け、完了の列へドラッグできるようにする
 function cardEl(c) {
+  const color = [...c.org].reduce((sum, ch) => ((sum * 31 + ch.codePointAt(0)) >>> 0), 0) % 5;
   const card = el("div", { class: `card${c.key === state.board.sel ? " sel" : ""}`, onclick: () => openCard(c.key) },
     el("div", { class: "meta" },
-      el("span", { class: "org" }, c.org),
+      el("span", { class: "org" }, el("b", { "aria-hidden": "true", class: "color-" + color }, [...c.org][0]?.toUpperCase()), c.org),
       KINDS[c.kind] ? el("span", {}, KINDS[c.kind]) : null,
       c.dropped ? el("span", { class: "tag" }, "取り下げ") : null,
       c.at ? el("span", { class: "at" }, since(c.at)) : null),

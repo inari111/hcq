@@ -285,3 +285,44 @@ func TestListKeepsScrollOnReload(t *testing.T) {
 		b.checkSelVisible("回答済みも表示にしたあと、選んでいる")
 	})
 }
+
+func TestQueueOrgOrder(t *testing.T) {
+	b := startBrowser(t)
+	root := t.TempDir()
+	for i, org := range []string{"alpha", "beta", "alpha"} {
+		os.MkdirAll(filepath.Join(root, org, "queue"), 0o700)
+		st, err := (&queue.Registry{Root: root}).Store(org)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := st.Add(queue.AddInput{Type: "fyi", Priority: fmt.Sprintf("P%d", i+1), Area: "blog", Title: "item" + strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b.open(serveForBrowser(t, root), "document.querySelectorAll('.queue-org').length === 2 && state.detail?.title === 'item0'")
+	b.eval("document.dispatchEvent(new KeyboardEvent('keydown', {key:'j'}))", nil)
+	b.wait("state.detail?.title === 'item2' && $('.queue-org span').textContent === '2'")
+	b.eval("$('.queue-tools button:last-child').click()", nil)
+	b.wait("!$('.queue-org') && document.querySelectorAll('.row .title')[1].textContent === 'item1' && $('.row.sel .title').textContent === 'item2'")
+	b.eval("$('.queue-tools button').click(); move(-1)", nil)
+	b.wait("state.detail?.title === 'item0'")
+	b.eval("answer('ack')", nil)
+	b.wait("state.items.length === 2 && state.detail?.title === 'item2'")
+}
+
+func TestBoardDoneDrop(t *testing.T) {
+	b := startBrowser(t)
+	b.open(serveForBrowser(t, t.TempDir())+"&view=board", "state.board.loaded && !!$('.col-done')")
+	b.eval(`
+		state.board.cards = [{key:"example", kind:"request", org:"alpha", column:"working",
+			title:"sample", request:{title:"sample", org:"alpha", state:"open"}}];
+		renderBoard();
+		window.confirm = message => { window.promptText = message; return false; };
+		const dragOptions = {dataTransfer:new DataTransfer(), cancelable:true};
+		$('.card').dispatchEvent(new DragEvent('dragstart', dragOptions));
+		$('.col-done').dispatchEvent(new DragEvent('dragover', dragOptions));
+	`, nil)
+	b.wait("!!$('.board.dragging .col-done.drop')")
+	b.eval("$('.col-done').dispatchEvent(new DragEvent('drop', dragOptions))", nil)
+	b.wait("!!window.promptText?.includes('sample') && !$('.col-done.drop') && !state.board.drag")
+}
