@@ -1,0 +1,100 @@
+{
+  "body": {
+    "items": [
+      {
+        "area": "blog",
+        "brain_prediction": {
+          "choice": "A",
+          "why": "過去の移行は段階的に進めた"
+        },
+        "created_at": "2026-11-12T08:00:00+09:00",
+        "evidence": [
+          "shot.png"
+        ],
+        "from": "acme-lead",
+        "id": "20261112-0800-blog-01",
+        "links": [
+          "https://example.com/acme/blog/pull/1"
+        ],
+        "options": [
+          {
+            "key": "A",
+            "label": "段階的に移す",
+            "recommended": true
+          },
+          {
+            "key": "B",
+            "label": "一度に切り替える"
+          }
+        ],
+        "org": "acme",
+        "priority": "P1",
+        "status": "open",
+        "summary": "旧 API の利用者は 3 社",
+        "thread": [
+          {
+            "at": "2026-11-12T08:10:00+09:00",
+            "changed": [
+              "summary"
+            ],
+            "from": "acme-lead",
+            "role": "agent",
+            "text": "利用者の数を足した"
+          }
+        ],
+        "title": "記事 API の移行方式",
+        "turn": "user",
+        "type": "decision"
+      },
+      {
+        "area": "ops",
+        "copy": "make renew-cert",
+        "created_at": "2026-11-12T08:30:00+09:00",
+        "from": "acme-lead",
+        "id": "20261112-0830-ops-01",
+        "org": "acme",
+        "priority": "P2",
+        "status": "open",
+        "title": "証明書を更新する",
+        "turn": "user",
+        "type": "user-action"
+      },
+      {
+        "area": "ux",
+        "created_at": "2026-11-12T08:30:00+09:00",
+        "from": "acme-lead",
+        "id": "20261112-0830-ux-01",
+        "org": "acme",
+        "priority": "P2",
+        "status": "open",
+        "title": "検索の候補を出す",
+        "turn": "user",
+        "type": "idea"
+      },
+      {
+        "area": "ux",
+        "created_at": "2026-11-12T08:30:00+09:00",
+        "from": "acme-lead",
+        "id": "20261112-0830-ux-02",
+        "org": "acme",
+        "priority": "P3",
+        "status": "open",
+        "title": "色を変えた",
+        "turn": "user",
+        "type": "fyi"
+      }
+    ],
+    "now": "2026-11-12T09:00:00+09:00",
+    "orgs": [
+      "acme",
+      "beta"
+    ],
+    "queue_orgs": [
+      "acme",
+      "beta"
+    ],
+    "wait_stopped": []
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 200
+}

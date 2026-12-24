@@ -1,0 +1,33 @@
+{
+  "body": {
+    "created_at": "2026-11-12T08:45:00+09:00",
+    "delivery": {
+      "at": "2026-11-12T09:00:00+09:00",
+      "attempts": 1,
+      "state": "delivered",
+      "to": "acme"
+    },
+    "id": "20261112-0845-01",
+    "items": [
+      "20261112-0800-blog-01"
+    ],
+    "notes": [
+      {
+        "at": "2026-11-12T09:00:00+09:00",
+        "text": "段階 1 が終わった"
+      },
+      {
+        "at": "2026-11-12T09:00:00+09:00",
+        "text": "ユーザーが閉じた（web）"
+      }
+    ],
+    "org": "acme",
+    "plan": "<ROOT>/src/acme/blog/plans/20261115-move/move.md",
+    "state": "done",
+    "summary": "旧 API を新しい API に移す",
+    "title": "記事 API の移行",
+    "updated_at": "2026-11-12T09:00:00+09:00"
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 200
+}

@@ -11,3 +11,6 @@
 .env
 .env.*
 !.env.example
+
+macos/.build/
+macos/build/

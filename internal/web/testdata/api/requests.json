@@ -1,0 +1,291 @@
+{
+  "body": {
+    "enabled": true,
+    "requests": [
+      {
+        "children": [
+          {
+            "address": "t1",
+            "name": "acme-migrate",
+            "state": "live",
+            "status": "working"
+          }
+        ],
+        "children_from": "hc",
+        "created_at": "2026-11-12T08:45:00+09:00",
+        "id": "20261112-0845-01",
+        "items": [
+          "20261112-0800-blog-01"
+        ],
+        "linked_items": [
+          {
+            "area": "blog",
+            "brain_prediction": {
+              "choice": "A",
+              "why": "過去の移行は段階的に進めた"
+            },
+            "created_at": "2026-11-12T08:00:00+09:00",
+            "evidence": [
+              "shot.png"
+            ],
+            "from": "acme-lead",
+            "id": "20261112-0800-blog-01",
+            "links": [
+              "https://example.com/acme/blog/pull/1"
+            ],
+            "options": [
+              {
+                "key": "A",
+                "label": "段階的に移す",
+                "recommended": true
+              },
+              {
+                "key": "B",
+                "label": "一度に切り替える"
+              }
+            ],
+            "org": "acme",
+            "priority": "P1",
+            "status": "open",
+            "summary": "旧 API の利用者は 3 社",
+            "thread": [
+              {
+                "at": "2026-11-12T08:10:00+09:00",
+                "changed": [
+                  "summary"
+                ],
+                "from": "acme-lead",
+                "role": "agent",
+                "text": "利用者の数を足した"
+              }
+            ],
+            "title": "記事 API の移行方式",
+            "turn": "user",
+            "type": "decision"
+          }
+        ],
+        "notes": [
+          {
+            "at": "2026-11-12T08:46:00+09:00",
+            "text": "段階 1 が終わった"
+          }
+        ],
+        "org": "acme",
+        "plan": "<ROOT>/src/acme/blog/plans/20261115-move/move.md",
+        "plan_progress": {
+          "done": 1,
+          "finished": false,
+          "folder": "20261115-move",
+          "has_todo": true,
+          "missing": false,
+          "name": "記事 API の移行",
+          "next": "段階 2 両方に書く",
+          "org": "acme",
+          "path": "<ROOT>/src/acme/blog/plans/20261115-move/move.md",
+          "registered": false,
+          "repo": "blog",
+          "state": "実装中",
+          "title": "記事 API の移行",
+          "todos": [
+            {
+              "done": true,
+              "text": "段階 1"
+            },
+            {
+              "done": false,
+              "text": "段階 2 両方に書く"
+            }
+          ],
+          "too_many": false,
+          "total": 2
+        },
+        "state": "working",
+        "summary": "旧 API を新しい API に移す",
+        "timeline": [
+          {
+            "at": "2026-11-12T08:46:00+09:00",
+            "kind": "note",
+            "text": "段階 1 が終わった"
+          },
+          {
+            "at": "2026-11-12T08:45:00+09:00",
+            "kind": "created",
+            "text": "依頼を作った: 記事 API の移行"
+          },
+          {
+            "at": "2026-11-12T08:10:00+09:00",
+            "item": "20261112-0800-blog-01",
+            "kind": "reply",
+            "ref": "記事 API の移行方式",
+            "text": "利用者の数を足した",
+            "who": "acme-lead"
+          },
+          {
+            "at": "2026-11-12T08:00:00+09:00",
+            "item": "20261112-0800-blog-01",
+            "kind": "item",
+            "ref": "記事 API の移行方式",
+            "text": "P1 decision を出した",
+            "who": "acme-lead"
+          }
+        ],
+        "title": "記事 API の移行",
+        "updated_at": "2026-11-12T08:46:00+09:00",
+        "user_turn": 1,
+        "view": "your-turn",
+        "view_label": "あなたの番"
+      },
+      {
+        "children": [
+          {
+            "address": "block:l",
+            "agent": "claude-code",
+            "name": "beta-logger",
+            "rex": {
+              "block": "block:l",
+              "capture": "rex capture -s beta -w beta-logger --trim",
+              "session": "beta",
+              "started_at": "2026-11-12T08:47:00+09:00",
+              "tab": "beta-logger"
+            },
+            "state": "live",
+            "status": "working",
+            "status_ms": 1794441480000
+          }
+        ],
+        "children_from": "rex",
+        "created_at": "2026-11-12T08:47:00+09:00",
+        "id": "20261112-0847-01",
+        "items": [
+          "20261112-0820-api-01"
+        ],
+        "linked_children": [
+          {
+            "block": "block:l",
+            "name": "beta-logger",
+            "started_at": "2026-11-12T08:47:00+09:00"
+          }
+        ],
+        "linked_items": [
+          {
+            "area": "api",
+            "created_at": "2026-11-12T08:20:00+09:00",
+            "from": "beta-lead",
+            "id": "20261112-0820-api-01",
+            "org": "beta",
+            "priority": "P3",
+            "snooze_until": "2026-11-12T12:00:00+09:00",
+            "status": "open",
+            "title": "古い API キーを整理する",
+            "turn": "user",
+            "type": "idea"
+          }
+        ],
+        "org": "beta",
+        "state": "working",
+        "summary": "ログの形式をそろえる",
+        "timeline": [
+          {
+            "at": "2026-11-12T08:58:00+09:00",
+            "kind": "child",
+            "text": "working",
+            "who": "beta-logger"
+          },
+          {
+            "at": "2026-11-12T08:47:00+09:00",
+            "kind": "created",
+            "text": "依頼を作った: ログ基盤の整理"
+          },
+          {
+            "at": "2026-11-12T08:20:00+09:00",
+            "item": "20261112-0820-api-01",
+            "kind": "item",
+            "ref": "古い API キーを整理する",
+            "text": "P3 idea を出した",
+            "who": "beta-lead"
+          }
+        ],
+        "title": "ログ基盤の整理",
+        "updated_at": "2026-11-12T08:47:00+09:00",
+        "user_turn": 1,
+        "view": "your-turn",
+        "view_label": "あなたの番"
+      },
+      {
+        "children": [],
+        "children_from": "hc",
+        "created_at": "2026-11-12T08:50:00+09:00",
+        "delivery": {
+          "at": "2026-11-12T08:55:00+09:00",
+          "attempts": 1,
+          "error": "hc send が exit 3 で終わった: not_found",
+          "state": "undelivered",
+          "to": "acme"
+        },
+        "id": "20261112-0850-01",
+        "linked_items": [],
+        "notes": [
+          {
+            "at": "2026-11-12T08:55:00+09:00",
+            "text": "ユーザーが閉じた（web）"
+          }
+        ],
+        "notice": "undelivered",
+        "org": "acme",
+        "state": "done",
+        "timeline": [
+          {
+            "at": "2026-11-12T08:55:00+09:00",
+            "kind": "notified",
+            "text": "閉じたことを司令塔に知らせられなかった: hc send が exit 3 で終わった: not_found",
+            "warn": true,
+            "who": "acme"
+          },
+          {
+            "at": "2026-11-12T08:55:00+09:00",
+            "kind": "note",
+            "text": "ユーザーが閉じた（web）"
+          },
+          {
+            "at": "2026-11-12T08:50:00+09:00",
+            "kind": "created",
+            "text": "依頼を作った: 古い設定の整理"
+          }
+        ],
+        "title": "古い設定の整理",
+        "updated_at": "2026-11-12T08:55:00+09:00",
+        "user_turn": 0,
+        "view": "done",
+        "view_label": "完了"
+      }
+    ],
+    "unlinked": [
+      {
+        "address": "t2",
+        "labels": {
+          "org": "acme"
+        },
+        "name": "acme-forgot",
+        "state": "live",
+        "status": "done",
+        "title": "付け忘れ"
+      },
+      {
+        "address": "block:f",
+        "agent": "claude-code",
+        "name": "beta-forgot",
+        "rex": {
+          "block": "block:f",
+          "capture": "rex capture -s beta -w beta-forgot --trim",
+          "session": "beta",
+          "tab": "beta-forgot"
+        },
+        "state": "live",
+        "status": "done",
+        "status_ms": 1794441480000
+      }
+    ]
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 200
+}

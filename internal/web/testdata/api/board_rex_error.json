@@ -1,0 +1,49 @@
+{
+  "body": {
+    "cards": [
+      {
+        "at": "2026-11-12T09:00:00+09:00",
+        "column": "working",
+        "id": "20261112-0900-01",
+        "kind": "request",
+        "org": "beta",
+        "request": {
+          "children": [],
+          "children_error": "Rex から読めない: サーバーにつながらない",
+          "children_from": "rex",
+          "created_at": "2026-11-12T09:00:00+09:00",
+          "id": "20261112-0900-01",
+          "linked_children": [
+            {
+              "block": "block:l",
+              "name": "beta-logger",
+              "started_at": "2026-11-12T09:00:00+09:00"
+            }
+          ],
+          "linked_items": [],
+          "org": "beta",
+          "state": "working",
+          "timeline": [
+            {
+              "at": "2026-11-12T09:00:00+09:00",
+              "kind": "created",
+              "text": "依頼を作った: ログ基盤の整理"
+            }
+          ],
+          "title": "ログ基盤の整理",
+          "updated_at": "2026-11-12T09:00:00+09:00",
+          "user_turn": 0,
+          "view": "working",
+          "view_label": "作業中"
+        },
+        "title": "ログ基盤の整理"
+      }
+    ],
+    "child_errors": {
+      "beta": "サーバーにつながらない"
+    },
+    "hidden_done": 0
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 200
+}

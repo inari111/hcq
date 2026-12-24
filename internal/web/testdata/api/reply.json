@@ -1,0 +1,29 @@
+{
+  "body": {
+    "area": "ux",
+    "created_at": "2026-11-12T08:30:00+09:00",
+    "delivery": {
+      "at": "2026-11-12T09:00:00+09:00",
+      "attempts": 1,
+      "state": "delivered"
+    },
+    "from": "acme-lead",
+    "id": "20261112-0830-ux-01",
+    "org": "acme",
+    "priority": "P2",
+    "status": "open",
+    "thread": [
+      {
+        "at": "2026-11-12T09:00:00+09:00",
+        "role": "user",
+        "text": "候補は 5 件まで",
+        "via": "web"
+      }
+    ],
+    "title": "検索の候補を出す",
+    "turn": "agent",
+    "type": "idea"
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 200
+}
