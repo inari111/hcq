@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/inari111/hcq/internal/hc"
+	"github.com/inari111/hcq/internal/plain"
 	"github.com/inari111/hcq/internal/queue"
 	"github.com/inari111/hcq/internal/rex"
 )
@@ -527,11 +528,14 @@ func (l *Loader) Screen(ctx context.Context, address string, n int) ([]string, e
 	return TailLines(text, n), nil
 }
 
+// screenSpaces は、画面の文字のタブと NBSP を空白にする
+var screenSpaces = strings.NewReplacer("\t", " ", "\u00a0", " ")
+
 // TailLines は text の空でない行のうち、末尾の n 行を返す。制御文字は落とし、NBSP とタブは空白にする
 func TailLines(text string, n int) []string {
 	var lines []string
 	for _, l := range strings.Split(text, "\n") {
-		l = strings.TrimRight(clean(l), " ")
+		l = strings.TrimRight(plain.Strip(screenSpaces.Replace(l)), " ")
 		if strings.TrimSpace(l) != "" {
 			lines = append(lines, l)
 		}
@@ -540,16 +544,4 @@ func TailLines(text string, n int) []string {
 		lines = lines[len(lines)-n:]
 	}
 	return lines
-}
-
-func clean(s string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\t' || r == ' ':
-			return ' '
-		case r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0):
-			return -1
-		}
-		return r
-	}, s)
 }

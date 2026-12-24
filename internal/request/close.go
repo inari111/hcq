@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/inari111/hcq/internal/plain"
 	"github.com/inari111/hcq/internal/queue"
 )
 
@@ -47,9 +48,13 @@ type Sender interface {
 	Send(ctx context.Context, to, msg string) error
 }
 
-// CloseMessage は、ユーザーが依頼を閉じたことを司令塔に知らせる文（1 行）
+// titleLimit は、知らせる文に入れる依頼の題の長さの上限（字）
+const titleLimit = 100
+
+// CloseMessage は、ユーザーが依頼を閉じたことを司令塔に知らせる文（1 行）。
+// 題は入口でも 1 行にしているが、直接書かれた記録は通っていないので、ここでも 1 行にする
 func CloseMessage(r Request) string {
-	return fmt.Sprintf("hcq 依頼 %s（%s）をユーザーが閉じた。handoff.md の該当する進行中を片付ける", r.ID, r.Title)
+	return fmt.Sprintf("hcq 依頼 %s（%s）をユーザーが閉じた。handoff.md の該当する進行中を片付ける", r.ID, plain.Cut(plain.Line(r.Title), titleLimit, "…"))
 }
 
 // WaitMessage は、待ち受け（hcq wait）が司令塔に出す文（1 行）。CloseMessage に、読んだ印の付け方を足す。

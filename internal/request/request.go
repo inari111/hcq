@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/inari111/hcq/internal/plain"
 )
 
 // 依頼の状態
@@ -108,6 +110,9 @@ func (s *Store) Add(in AddInput) (Request, error) {
 	title := strings.TrimSpace(newlines.Replace(in.Title))
 	if title == "" {
 		return Request{}, errors.New("title が空")
+	}
+	if err := checkText(title, in.Summary); err != nil {
+		return Request{}, err
 	}
 	plan, err := absPlan(in.Plan)
 	if err != nil {
@@ -208,6 +213,11 @@ func (s *Store) List(all bool) ([]Request, error) {
 	return out, nil
 }
 
+// checkText は、受け取った題と要約に制御文字が無いかを確かめる。題は司令塔に届く 1 行の文に入る
+func checkText(title, summary string) error {
+	return errors.Join(plain.CheckLine("題（--title）", title), plain.CheckBlock("要約（--summary）", summary))
+}
+
 // SetInput は依頼を変えるときの中身。空のものは変えない
 type SetInput struct {
 	State   string
@@ -234,6 +244,9 @@ func (s *Store) Set(id string, in SetInput) (Request, error) {
 	title := strings.TrimSpace(newlines.Replace(in.Title))
 	if in.Title != "" && title == "" {
 		return Request{}, errors.New("title が空")
+	}
+	if err := checkText(title, in.Summary); err != nil {
+		return Request{}, err
 	}
 	return s.update(id, func(r *Request) error {
 		now := s.now()

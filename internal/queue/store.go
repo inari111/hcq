@@ -11,6 +11,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/inari111/hcq/internal/plain"
 )
 
 var (
@@ -68,6 +70,13 @@ func (in AddInput) validate() error {
 	if strings.TrimSpace(in.Title) == "" {
 		return errors.New("title が空")
 	}
+	if err := errors.Join(plain.CheckLine("見出し（--title）", in.Title), plain.CheckLine("from（--from）", in.From),
+		plain.CheckBlock("要約（--summary）", in.Summary), plain.CheckBlock("本文（--body）", in.Body), plain.CheckBlock("コピーする文案（--copy）", in.Copy)); err != nil {
+		return err
+	}
+	if err := checkOptionText(in.Options); err != nil {
+		return err
+	}
 	return validateOptions(in.Type, in.Options)
 }
 
@@ -84,6 +93,20 @@ func validateOptions(itemType string, opts []Option) error {
 	}
 	if len(opts) > 9 {
 		return errors.New("選択肢は 9 個まで（キー 1〜9 で選ぶため）")
+	}
+	return nil
+}
+
+// checkOptionText は、新しく受け取った選択肢の文を確かめる。
+// 選択肢の説明は司令塔に届く 1 行の文に入るので、改行も断る
+func checkOptionText(opts []Option) error {
+	for _, o := range opts {
+		if err := plain.CheckLine("選択肢のキー（--option）", o.Key); err != nil {
+			return err
+		}
+		if err := plain.CheckLine("選択肢 "+o.Key+" の説明（--option）", o.Label); err != nil {
+			return err
+		}
 	}
 	return nil
 }

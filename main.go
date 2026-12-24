@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/inari111/hcq/internal/deliver"
+	"github.com/inari111/hcq/internal/plain"
 	"github.com/inari111/hcq/internal/queue"
 	"github.com/inari111/hcq/internal/tui"
 	"github.com/inari111/hcq/internal/web"
@@ -30,7 +31,7 @@ const usage = `hcq - 判断キュー
   hcq ls      未回答の項目を一覧する（--all / --from <名前> / --status <状態> / --turn user|agent / --json）
   hcq get     項目を 1 件読む（hcq get <id> [--json]）。Rex で動く org では、HCQ_FROM が項目の from と同じなら、回答・コメントを読んだことにする
   hcq close   回答を処理し終えたことを書く（hcq close <id>）
-  hcq answer  CLI から回答する（hcq answer <id> --action <回答> [--choice K] [--comment 文]）
+  hcq answer  CLI から回答する（hcq answer <id> --action <回答> [--choice K] [--comment 文]）。環境変数 CLAUDECODE か HCQ_FROM があれば、エージェントが記録した回答として残す
   hcq redeliver  届いていない回答・打ち返しを送り直す（hcq redeliver [<id>]）。Rex で動く org では、待ち受けがもう一度知らせるように戻す
   hcq reply   打ち返しに返事をする（AI が使う。hcq reply <id> --message 文 [--summary / --option / --recommend / --body-file]）
   hcq tui     ターミナルの画面を開く。org の指定が無ければ全 org（all）から始める（--layout auto|wide|column、--plans でプランの区画も出す）
@@ -307,6 +308,7 @@ func cmdLs(args []string) error {
 		return printJSON(items)
 	}
 	for _, it := range items {
+		it = it.Printable()
 		extra := ""
 		if it.Status != queue.StatusOpen {
 			extra = " [" + it.Status
@@ -375,10 +377,11 @@ func cmdGet(args []string) error {
 			EvidencePaths []string `json:"evidence_paths,omitempty"`
 		}{it, body, paths})
 	}
+	it, body = it.Printable(), plain.Block(body)
 	fmt.Printf("id: %s  org: %s\n種類: %s  優先度: %s  テーマ: %s  from: %s\n状態: %s\n見出し: %s\n", it.ID, it.Org, it.Type, it.Priority, it.Area, it.From, it.Status, it.Title)
 	switch {
 	case strings.Contains(it.Summary, "\n"):
-		fmt.Printf("要約:\n%s\n", strings.TrimRight(it.Summary, "\n"))
+		fmt.Printf("要約:\n%s\n", indent(it.Summary))
 	case it.Summary != "":
 		fmt.Printf("要約: %s\n", it.Summary)
 	}
@@ -387,33 +390,41 @@ func cmdGet(args []string) error {
 		if o.Recommended {
 			rec = "（推奨）"
 		}
-		fmt.Printf("選択肢 %s: %s%s\n", o.Key, o.Label, rec)
+		fmt.Printf("選択肢 %s: %s%s\n", o.Key, strings.TrimSpace(indent(o.Label)), rec)
 	}
 	if a := it.Answer; a != nil {
 		fmt.Printf("回答: %s", a.Action)
 		if a.Choice != "" {
 			fmt.Printf(" %s", a.Choice)
 		}
-		fmt.Printf("（%s, %s）\n", a.Via, a.At.Local().Format("2006-01-02 15:04"))
+		via := a.Via
+		if a.ByAgent() {
+			via = "エージェントが hcq answer で記録"
+		}
+		fmt.Printf("（%s, %s）\n", via, a.At.Local().Format("2006-01-02 15:04"))
 		if a.Comment != "" {
-			fmt.Printf("コメント:\n%s\n", a.Comment)
+			fmt.Printf("コメント:\n%s\n", indent(a.Comment))
 		}
 	}
 	printThread(it)
 	if it.Copy != "" {
-		fmt.Printf("コマンド・文案:\n%s\n", it.Copy)
+		fmt.Printf("コマンド・文案:\n%s\n", indent(it.Copy))
 	}
 	for _, p := range paths {
-		fmt.Printf("証跡: %s\n", p)
+		fmt.Printf("証跡: %s\n", plain.Line(p))
 	}
 	for _, l := range it.Links {
 		fmt.Printf("リンク: %s\n", l)
 	}
 	if strings.TrimSpace(body) != "" {
-		fmt.Printf("\n%s\n", strings.TrimRight(body, "\n"))
+		fmt.Printf("\n本文:\n%s\n", indent(body))
 	}
 	return nil
 }
+
+// indent は、項目の複数行の文を字下げする。
+// 字下げしないと、項目の文に書かれた「回答: …」の行を、hcq が出した回答の行と見分けられない
+func indent(s string) string { return plain.Indent(strings.TrimRight(s, "\n"), "  ") }
 
 func cmdClose(args []string) error {
 	fs, w := newFlags("close")
@@ -444,6 +455,9 @@ func cmdAnswer(args []string) error {
 		return err
 	}
 	a.Via = "cli"
+	if agentEnv() {
+		a.Via = queue.ViaAgent
+	}
 	it, err := svc.Answer(context.Background(), org, id, a)
 	if err != nil {
 		return err
@@ -456,8 +470,15 @@ func cmdAnswer(args []string) error {
 		fmt.Print("。司令塔には、待ち受け（hcq wait）が知らせる")
 	}
 	fmt.Println("）")
+	if a.ByAgent() {
+		fmt.Println("エージェントの環境（CLAUDECODE か HCQ_FROM がある）で実行したので、エージェントが記録した回答として残した")
+	}
 	return nil
 }
+
+// agentEnv は、エージェントの環境で動いているかを返す。CLAUDECODE は Claude Code が子プロセスに付け、
+// HCQ_FROM は司令塔の設定で付ける。ユーザーのシェルには、どちらも入らない
+func agentEnv() bool { return os.Getenv("CLAUDECODE") != "" || os.Getenv("HCQ_FROM") != "" }
 
 func cmdRedeliver(args []string) error {
 	fs, w := newFlags("redeliver")

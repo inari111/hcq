@@ -130,7 +130,7 @@ func TestGetShowsMultilineComment(t *testing.T) {
 	}
 
 	out := capture(t, func() error { return cmdGet([]string{it.ID, "--org", "acme"}) })
-	if !strings.Contains(out, "コメント:\n"+comment+"\n") {
+	if !strings.Contains(out, "コメント:\n  "+strings.ReplaceAll(comment, "\n", "\n  ")+"\n") {
 		t.Fatalf("コメントが全文・改行のまま出ていない:\n%s", out)
 	}
 

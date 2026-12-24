@@ -60,6 +60,16 @@ IDs are unique within a queue, so each item is identified by its organization an
 - Each startup generates a random token. Requests must include the token, and POST requests must pass an `Origin` check.
 - The Content Security Policy blocks external resources and inline scripts. Evidence files are served with a `sandbox` policy.
 
+## Answers recorded by agents
+
+Agents can run `hcq answer`. When `CLAUDECODE` or `HCQ_FROM` is set in the environment, hcq records the answer as `via: cli-agent` and says so in the message sent to the commander, in `hcq get`, in the TUI, and in the browser. Answers sent from the TUI or the browser always count as the user's.
+
+This label prevents mix-ups; it is not a security boundary. Agents running as the same OS user can write queue files directly, and the label is not added if the environment variables are unset. To stop agents from running the command, add it to `permissions.deny` in your Claude Code settings:
+
+```json
+{ "permissions": { "deny": ["Bash(hcq answer:*)"] } }
+```
+
 ## License
 
 MIT. See [LICENSE](LICENSE).

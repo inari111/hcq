@@ -71,7 +71,7 @@ func cmdReply(args []string) error {
 	return nil
 }
 
-// printThread は hcq get にやり取りを出す
+// printThread は hcq get にやり取りを出す。it は Printable を通したもの
 func printThread(it queue.Item) {
 	if len(it.Thread) == 0 {
 		return
@@ -90,9 +90,7 @@ func printThread(it queue.Item) {
 			extra = "。直した: " + strings.Join(e.Changed, ", ")
 		}
 		fmt.Printf("- %s %s%s\n", who, e.At.Local().Format("2006-01-02 15:04"), extra)
-		for _, l := range strings.Split(strings.TrimRight(e.Text, "\n"), "\n") {
-			fmt.Printf("  %s\n", l)
-		}
+		fmt.Println(indent(e.Text))
 	}
 	if it.Turn == queue.TurnAgent {
 		fmt.Println("（AI の番: 返事を hcq reply で送る）")

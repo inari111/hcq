@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/inari111/hcq/internal/plain"
 	"github.com/inari111/hcq/internal/queue"
 )
 
@@ -56,7 +57,7 @@ func WaitMessage(it queue.Item, ref, to string) string {
 	if it.From == to {
 		return Message(it, ref)
 	}
-	return message(it, ref, "hcq "+it.ID+"（from: "+it.From+"）")
+	return message(it, ref, "hcq "+it.ID+"（from: "+phrase(it.From, fromLimit)+"）")
 }
 
 // message は、head（「hcq <id> 」など、文の頭）に続けて、回答か打ち返しの文を作る
@@ -74,7 +75,11 @@ func message(it queue.Item, ref, head string) string {
 				label = o.Label
 			}
 		}
-		fmt.Fprintf(&b, " %s（%s）", a.Choice, label)
+		fmt.Fprintf(&b, " %s（%s）", phrase(a.Choice, keyLimit), phrase(label, labelLimit))
+	}
+	// コメントより前に置く。司令塔が、ユーザーの承認と取り違えて先に進まないようにする
+	if a.ByAgent() {
+		b.WriteString("（エージェントの環境から hcq answer で記録された。ユーザー本人の回答かを確かめる）")
 	}
 	if a.Comment != "" {
 		fmt.Fprintf(&b, "。コメント: %s", sentence(a.Comment))
@@ -109,23 +114,27 @@ func command(sub, id, ref string) string {
 // sentence はコメントを 1 行にして 300 字で切り、文の終わりの記号を 1 つだけ付ける。
 // 「。」で終わるコメントが「。。」に、「？」で終わるコメントが「？。」にならないようにする
 func sentence(s string) string {
-	s = truncate(strings.TrimRight(oneLine(s), "。．."), 300)
+	s = plain.Cut(strings.TrimRight(oneLine(s), "。．."), commentLimit, "…（続きは hcq get で読む）")
 	if strings.HasSuffix(s, "？") || strings.HasSuffix(s, "！") || strings.HasSuffix(s, "?") || strings.HasSuffix(s, "!") {
 		return s
 	}
 	return s + "。"
 }
 
-func oneLine(s string) string {
-	return strings.Join(strings.Fields(s), " ")
-}
+// 届く文に入れる長さの上限（字）
+const (
+	commentLimit = 300
+	labelLimit   = 100
+	fromLimit    = 60
+	keyLimit     = 20
+)
 
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n]) + "…（続きは hcq get で読む）"
+// phrase は、項目を足したエージェントが書いた短い文（選択肢の説明・from など）を、届く文に入れる形にする。
+// 司令塔は 1 行を 1 件の知らせとして読むので、改行が残ると、別の項目の知らせに見える
+func phrase(s string, n int) string { return plain.Cut(oneLine(s), n, "…") }
+
+func oneLine(s string) string {
+	return strings.Join(strings.Fields(plain.Line(s)), " ")
 }
 
 // Service は回答の書き込みと配達をまとめる。項目は (org, id) で指す

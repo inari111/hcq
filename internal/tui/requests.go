@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 
 	"github.com/inari111/hcq/internal/hc"
 	"github.com/inari111/hcq/internal/overview"
+	"github.com/inari111/hcq/internal/plain"
 	"github.com/inari111/hcq/internal/queue"
 	"github.com/inari111/hcq/internal/request"
 )
@@ -25,7 +27,7 @@ func (m *Model) gotBoard(msg boardMsg) {
 	case msg.err != nil:
 		m.board, m.boardErr = overview.Board{}, "読み込めない: "+msg.err.Error()
 	default:
-		m.board, m.boardErr = msg.board, ""
+		m.board, m.boardErr = printableBoard(msg.board), ""
 	}
 	if m.selReqIndex() < 0 {
 		m.selReq = ""
@@ -34,6 +36,27 @@ func (m *Model) gotBoard(msg boardMsg) {
 			m.selReq = itemKey(r.Org, r.ID)
 		}
 	}
+}
+
+// printableBoard は、依頼と紐づいた項目の文から制御文字を落とす（queue.Item.Printable と同じ理由）
+func printableBoard(b overview.Board) overview.Board {
+	b.Requests = slices.Clone(b.Requests)
+	for i := range b.Requests {
+		r := &b.Requests[i]
+		r.Title, r.Summary = plain.Line(r.Title), plain.Block(r.Summary)
+		r.Notes, r.Items, r.Timeline = slices.Clone(r.Notes), slices.Clone(r.Items), slices.Clone(r.Timeline)
+		for j := range r.Notes {
+			r.Notes[j].Text = plain.Block(r.Notes[j].Text)
+		}
+		for j := range r.Items {
+			r.Items[j] = r.Items[j].Printable()
+		}
+		for j := range r.Timeline {
+			e := &r.Timeline[j]
+			e.Who, e.Text, e.Ref = plain.Line(e.Who), plain.Line(e.Text), plain.Line(e.Ref)
+		}
+	}
+	return b
 }
 
 func (m Model) selReqIndex() int {
