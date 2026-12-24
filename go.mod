@@ -2,6 +2,8 @@ module github.com/inari111/hcq
 
 go 1.26.0
 
+toolchain go1.27.5
+
 require (
 	charm.land/bubbletea/v2 v2.1.1
 	charm.land/lipgloss/v2 v2.1.1
