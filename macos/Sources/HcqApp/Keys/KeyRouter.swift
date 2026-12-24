@@ -21,6 +21,8 @@ final class KeyRouter {
     /// 今出しているコメント欄と、その欄がどの項目のものか。項目が変わると、新しい欄に入れ替わる
     @ObservationIgnored private(set) weak var commentView: NSTextView?
     @ObservationIgnored private var commentKey: ItemKey?
+    /// カードのドラッグの終わりを見張る
+    @ObservationIgnored private var dragWatch: Task<Void, Never>?
 
     func attach(window: NSWindow, env: AppEnvironment) {
         self.window = window
@@ -58,9 +60,9 @@ final class KeyRouter {
         // 変換中は、Esc と ⌘/Ctrl+Return も含めて、全部を入力の側に渡す（app.js:474、設計 8.5）
         if marked { return false }
         guard let key = Self.keyName(event) else { return false }
-        let queue = env.app.queue
+        let app = env.app
         let ctx = KeyContext(
-            view: env.app.view,
+            view: app.view,
             textFocused: textView?.isEditable ?? false,
             controlFocused: responder is NSControl,
             markedText: marked,
@@ -69,10 +71,12 @@ final class KeyRouter {
             isRepeat: event.isARepeat,
             // 確認とシートは、状態を変えてから画面に出るまでに間がある。そのあいだのキーも、裏の画面に効かせない
             modalOpen: confirmingClose || showingHelp || window.attachedSheet != nil || NSApp.modalWindow != nil,
-            detail: queue.detail,
-            detailMatchesSelection: queue.detailMatchesSelection,
-            request: env.app.requests.selected,
-            plan: env.app.plans.selected)
+            detail: app.shownDetail,
+            detailMatchesSelection: app.shownDetail != nil,
+            request: app.shownRequest,
+            plan: app.plans.selected,
+            boardCard: app.board.selected != nil,
+            boardOpen: app.board.open)
         // 押しっぱなしの 2 回目からは、1 回目なら処理するキーを、何もせずに消費する
         guard let action = keyAction(key, ctx) else { return swallowsRepeat(key, ctx) }
         perform(action)
@@ -104,9 +108,8 @@ final class KeyRouter {
 
     func perform(_ action: KeyAction) {
         guard let app = env?.app else { return }
-        let queue = app.queue
         // 押したときに出ていた詳細。項目への操作は、これにだけ効かせる（設計 8.4）
-        let shown = queue.detail
+        let shown = app.shownDetail
         switch action {
         case .move(let delta): app.move(delta)
         case .switchOrg(let delta): Task { await app.switchOrg(delta) }
@@ -129,12 +132,12 @@ final class KeyRouter {
         case .redeliver: if let shown { act(shown) { await $0.redeliver() } }
         case .copy: copy()
         case .openEvidence: if let shown { openEvidence(shown) }
-        case .closeRequest: if let r = app.requests.selected { askToClose(r) }
+        case .closeRequest: if let r = app.shownRequest { askToClose(r) }
         case .redeliverRequest:
             // 対象は、押したときに出ていた依頼。Task が動くまでに選び直しても変えない（設計 8.4）
-            if let r = app.requests.selected { sendRequest { await $0.redeliver(r) } }
+            if let r = app.shownRequest { sendRequest { await $0.redeliver(r) } }
         case .copyAttach:
-            guard let r = app.requests.selected else { return }
+            guard let r = app.shownRequest else { return }
             let text = RequestLabels.attachCommand(r)
             app.requests.copyFinished(text: text, error: text.flatMap(Self.writeToPasteboard))
         case .moveColumn(let delta): app.board.moveColumn(delta)
@@ -149,13 +152,45 @@ final class KeyRouter {
     // MARK: 依頼
 
     /// 閉じる前に確かめる。画面からは開き直せないため（app.js:843-846）。
+    /// x、カードの「完了」ボタン、完了の列へのドラッグは、どれもここを通す。送り中や閉じた直後の依頼では、確認を出さない。
     func askToClose(_ r: RequestView) {
-        guard !confirmingClose else { return }
+        guard let env, !env.isTerminating, !env.app.stopped, !confirmingClose, env.app.requests.canClose(r) else { return }
         closing = r
         confirmingClose = true
     }
 
     func closeConfirmed(_ r: RequestView) { sendRequest { await $0.close(r) } }
+
+    // MARK: 完了の列へのドラッグ
+
+    var isDraggingCard: Bool { env?.app.board.dragging != nil }
+
+    /// カードのドラッグを始めた。SwiftUI は、列の外で放したときや Esc でやめたときに知らせないので、マウスのボタンを見て終わりを決める。
+    /// 終わりを見落とすと、ボードを読み直しても描き直さないままになる。
+    func beginDrag(_ key: String) {
+        guard let board = env?.app.board else { return }
+        board.beginDrag(key)
+        guard board.dragging == key else { return }
+        dragWatch?.cancel()
+        dragWatch = Task {
+            var released = 0
+            // 放した直後は、完了の列が受け取るのを待つ
+            while released < 4 {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, board.dragging == key else { return }
+                released = NSEvent.pressedMouseButtons & 1 == 0 ? released + 1 : 0
+            }
+            board.endDrag()
+        }
+    }
+
+    /// 完了の列に落とした。まだ閉じられる依頼なら、確認を出す。
+    func dropOnDone() -> Bool {
+        guard let board = env?.app.board, let key = board.dragging, let request = board.dropOnDone(key)?.request else { return false }
+        // ドロップを終えてから確かめる。途中で確認を出すと、ドラッグの絵が残ったままになるため（app.js:1167）
+        Task { askToClose(request) }
+        return true
+    }
 
     private func sendRequest(_ op: @escaping @MainActor (RequestsModel) async -> Void) {
         guard let app = env?.app else { return }
@@ -168,19 +203,20 @@ final class KeyRouter {
     /// 「AI に返す」ボタン。m と同じ確かめを通す（app.js:342、436-439、528-531）。
     func pressReplyButton() {
         guard let env, !env.isTerminating, !env.app.stopped else { return }
-        let queue = env.app.queue
-        let ctx = KeyContext(view: env.app.view, detail: queue.detail, detailMatchesSelection: queue.detailMatchesSelection)
+        let shown = env.app.shownDetail
+        let ctx = KeyContext(view: env.app.view, detail: shown, detailMatchesSelection: shown != nil)
         guard keyAction("m", ctx) == .reply else { return }
         comment(.replyButton)
     }
 
     /// 送り先を決めるキー（r・m・c・「AI に返す」・クリック・欄の中の Esc と ⌘/Ctrl+Return）を、CommentController に通す。
     func comment(_ key: CommentKey, isRepeat: Bool = false) {
-        guard let queue = env?.app.queue, let shown = queue.detail, queue.detailMatchesSelection else {
+        guard let app = env?.app, let shown = app.shownDetail else {
             // 選び直して詳細が替わる途中でも、Esc で欄は出られるようにする
             if key == .escape, !isRepeat { leaveComment() }
             return
         }
+        let queue = app.queue
         let draft = queue.drafts[shown.key] ?? ""
         switch queue.comment.onKey(key, draft: draft, negativeAction: shown.negativeAction, isRepeat: isRepeat) {
         case .focus:
@@ -194,7 +230,7 @@ final class KeyRouter {
             act(shown) { [weak self] q in if await q.reply() { self?.leaveComment(afterPosting: shown.key) } }
         case .leaveKeepingDraft(let toast):
             leaveComment()
-            if toast { env?.app.toasts.show("コメントを下書きにした。次の回答に付く") } // app.js:488
+            if toast { app.toasts.show("コメントを下書きにした。次の回答に付く") } // app.js:488
         case .leave:
             leaveComment()
         case .none:
@@ -206,9 +242,8 @@ final class KeyRouter {
     private func act(_ shown: ItemDetail, _ op: @escaping @MainActor (QueueModel) async -> Void) {
         guard let app = env?.app else { return }
         Task {
-            let queue = app.queue
-            guard !app.stopped, queue.detailMatchesSelection, queue.detail == shown else { return }
-            await op(queue)
+            guard !app.stopped, app.shownDetail == shown else { return }
+            await op(app.queue)
         }
     }
 
