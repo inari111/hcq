@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/inari111/hcq/internal/plain"
 )
 
 // やり取りの発言の主
@@ -161,11 +163,27 @@ type ReplyInput struct {
 	Links         []string // 指定したら全部を差し替える
 }
 
+// checkText は、受け取った文に制御文字が無いかを確かめる。
+// 今の項目の選択肢は確かめない。確かめると、確かめが無かったころの項目に返事ができなくなる
+func (in ReplyInput) checkText() error {
+	errs := []error{plain.CheckBlock("返事（--message）", in.Message), plain.CheckLine("from（--from）", in.From), checkOptionText(in.Options)}
+	if in.Summary != nil {
+		errs = append(errs, plain.CheckBlock("要約（--summary）", *in.Summary))
+	}
+	if in.Body != nil {
+		errs = append(errs, plain.CheckBlock("本文（--body）", *in.Body))
+	}
+	return errors.Join(errs...)
+}
+
 // AgentReply は AI の返事を足し、必要なら項目を直す。ボールはユーザーに戻る
 func (s *Store) AgentReply(id string, in ReplyInput) (Item, error) {
 	in.Message = strings.TrimSpace(in.Message)
 	if in.Message == "" {
 		return Item{}, errors.New("返事（--message）が空")
+	}
+	if err := in.checkText(); err != nil {
+		return Item{}, err
 	}
 	var out Item
 	var e ThreadEntry
