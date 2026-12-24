@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import HcqKit
 
-@Suite struct GoldenDecodeTests {
+@Suite(.timeLimit(.minutes(1))) struct GoldenDecodeTests {
     private func decode<T: Decodable>(_ type: T.Type, _ name: String) throws -> T {
         try JSONDecoder.hcq.decode(type, from: Golden.body(name))
     }

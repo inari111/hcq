@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import HcqKit
 
-struct ShellEnvironmentTests {
+@Suite(.timeLimit(.minutes(1))) struct ShellEnvironmentTests {
     @Test func skipsNoiseBeforeMarker() async throws {
         let env = try await ShellEnvironment.capture(
             executable: URL(fileURLWithPath: "/bin/sh"),
