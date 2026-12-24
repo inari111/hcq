@@ -12,6 +12,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
+	"github.com/inari111/hcq/internal/plain"
 	"github.com/inari111/hcq/internal/queue"
 )
 
@@ -105,7 +106,8 @@ func (m Model) updateQueue(key string) (tea.Model, tea.Cmd) {
 			return "brain の印を外した", err
 		})
 	case key == "y" && it.Copy != "":
-		text := it.Copy
+		// 画面に出している文と同じものをコピーする
+		text := it.Printable().Copy
 		return m, m.run(func() (string, error) {
 			return "コピーした", clipboard(text)
 		})
@@ -128,7 +130,7 @@ func (m Model) updateQueue(key string) (tea.Model, tea.Cmd) {
 		})
 	case key == "l" && len(it.Links) > 0:
 		var urls []string
-		for _, l := range it.Links {
+		for _, l := range it.Printable().Links {
 			if strings.HasPrefix(l, "https://") || strings.HasPrefix(l, "http://") {
 				urls = append(urls, l)
 			}
@@ -246,7 +248,7 @@ func (m Model) answer(action, choice string) (tea.Model, tea.Cmd) {
 		case got.Delivery != nil && got.Delivery.State == queue.DeliveryUndelivered:
 			return doneMsg{text: "回答した（未配達: " + got.Delivery.Error + "。d で送り直す）", reload: true}
 		}
-		return doneMsg{text: fmt.Sprintf("回答した: %s %s", action, choice), reload: true}
+		return doneMsg{text: fmt.Sprintf("回答した: %s %s", action, plain.Line(choice)), reload: true}
 	}
 }
 
@@ -361,6 +363,7 @@ func (m Model) queueRows(w int, compact bool) (entries [][]string, sel int) {
 	}
 	for i, it := range m.items {
 		isSel := it.Org == m.selOrg && it.ID == m.selID
+		it = it.Printable()
 		if isSel {
 			sel = i
 		}
@@ -415,6 +418,8 @@ func (m Model) detailView(w, h int) string {
 		}
 		return stMuted.Render("項目を選んでください")
 	}
+	shown, body := it.Printable(), plain.Block(m.body)
+	it = &shown
 	wrap := lipgloss.NewStyle().Width(w)
 	var b []string
 	add := func(s string) { b = append(b, wrap.Render(s)) }
@@ -428,7 +433,7 @@ func (m Model) detailView(w, h int) string {
 		add(it.Summary)
 	}
 	// 本文などに出る terminal の ID（t96 など）を、エージェントの区画の名前に引く
-	texts := []string{it.Title, it.Summary, it.Copy, m.body}
+	texts := []string{it.Title, it.Summary, it.Copy, body}
 	for _, e := range it.Thread {
 		texts = append(texts, e.Text)
 	}
@@ -492,9 +497,9 @@ func (m Model) detailView(w, h int) string {
 		add(stBold.Render("コマンド・文案（y でコピー）"))
 		add(it.Copy)
 	}
-	if strings.TrimSpace(m.body) != "" {
+	if strings.TrimSpace(body) != "" {
 		add("")
-		add(m.body)
+		add(body)
 	}
 	if len(it.Evidence) > 0 {
 		add("")

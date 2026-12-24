@@ -78,3 +78,15 @@ func TestAgentReplyRejectsControlChars(t *testing.T) {
 		t.Fatalf("断ったのに返事が残っている: %+v", got.Thread)
 	}
 }
+
+func TestPrintableDoesNotChangeOriginal(t *testing.T) {
+	it := Item{Title: "a\x1b[8m\nb", Options: []Option{{Key: "A", Label: "x\x1b"}}, Answer: &Answer{Comment: "c\x1b\nd"},
+		Thread: []ThreadEntry{{Text: "e\u202e\nf"}}}
+	p := it.Printable()
+	if p.Title != "a[8m b" || p.Options[0].Label != "x" || p.Answer.Comment != "c\nd" || p.Thread[0].Text != "e\nf" {
+		t.Fatalf("p = %+v", p)
+	}
+	if it.Options[0].Label != "x\x1b" || it.Answer.Comment != "c\x1b\nd" || it.Thread[0].Text != "e\u202e\nf" {
+		t.Fatal("元の項目を書き換えた")
+	}
+}
