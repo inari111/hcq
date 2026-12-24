@@ -49,7 +49,8 @@ kbd { display:inline-block; padding:.05rem .36rem; font:500 .73rem/1.5 ui-monosp
 }
 main { flex: 1; display: grid; grid-template-columns: minmax(260px, 38%) 1fr; min-height: 0; }
 #list { overflow-y: auto; border-right: 1px solid var(--border); }
-/* --detail-bottom は詳細の下の余白。下端に留めるコメント欄（.compose）が、この余白の分だけ下げて使う */
+/* --detail-bottom は詳細の下の余白。コメント欄（.compose）を詳細の下端に付けるため、この余白の分だけ下げるのに使う。
+   幅 720px 以下では、コメント欄を留めずに本文の後ろに置くので、下げるのには使わない */
 #detail { overflow-y: auto; --detail-bottom: 4rem; padding: 1rem 1.4rem var(--detail-bottom); }
 .row { padding: .5rem .8rem; border-bottom: 1px solid var(--border); cursor: pointer; }
 .row.sel { background: var(--sel); }
@@ -245,7 +246,7 @@ button.fold { font: inherit; font-size: .85rem; color: var(--muted); background:
 .options li.rec { color:var(--accent); font-weight:600; }
 .body { padding:1.15rem; border:0; border-radius:12px; }
 .actions { display:flex; flex-wrap:wrap; gap:.5rem 1rem; padding:.8rem 0; font-size:.78rem; }
-.compose { border:1px solid var(--border); padding:.7rem 1rem; border-radius:15px; box-shadow:0 4px 18px #121b2510; bottom:0; }
+.compose { border:1px solid var(--border); padding:.7rem 1rem; border-radius:15px; box-shadow:0 4px 18px #121b2510; }
 .compose:focus-within { border-color:var(--accent); }
 .compose textarea { padding:0; border:0; outline:0; font-size:.86rem; min-height:4rem; }
 .compose .buttons { text-align:right; padding:0; margin:0; }
