@@ -308,6 +308,7 @@ private struct Harness {
         let post = Task { await h.model.close(r1) }
         await entered.wait()
         #expect(h.model.busy == ["alpha/r1"])
+        #expect(!h.model.canClose(r1))
         await h.model.close(r1)
         h.model.select("alpha/r3")
         h.ids.value = ["r2", "r3"]
@@ -334,5 +335,39 @@ private struct Harness {
         #expect(h.model.list.isEmpty)
         #expect(h.model.selected == nil)
         #expect(!h.model.loaded)
+    }
+
+    // 閉じた直後は、一覧もボードも閉じる前の中身のまま。そのカードから、もう一度送らない
+    @Test func closedRequestIsNotSentAgainFromOldContent() async {
+        let h = Harness()
+        await h.load()
+        let old = h.model.list[0]
+        #expect(h.model.canClose(old))
+        h.stub.closeHandler = { org, id in .success(makeRequest(org: org, id: id, delivery: requestDelivery("delivered"))) }
+        await h.model.close(old)
+        #expect(!h.model.canClose(old))
+        await h.model.close(old)
+        #expect(h.stub.count("close") == 1)
+        #expect(h.model.canClose(h.model.list[1]))
+        // 司令塔が開き直した依頼は、閉じたときより新しいので、また閉じられる
+        #expect(h.model.canClose(makeRequestView(id: "r1", extra: ["updated_at": "2026-11-12T09:00:01+09:00"])))
+    }
+
+    @Test func canCloseNeedsConnectionAndOpenRequest() async {
+        let h = Harness()
+        await h.load()
+        #expect(!h.model.canClose(makeRequestView(state: "done")))
+        #expect(!h.model.canClose(makeRequestView(state: "dropped")))
+        h.model.api = nil
+        #expect(!h.model.canClose(makeRequestView()))
+    }
+
+    // 閉じられなかったら、また閉じられる
+    @Test func failedCloseCanBeRetried() async {
+        let h = Harness()
+        await h.load()
+        h.stub.closeHandler = { _, _ in .failure(.transport("切れた")) }
+        await h.model.close(h.model.list[0])
+        #expect(h.model.canClose(h.model.list[0]))
     }
 }

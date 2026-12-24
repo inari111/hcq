@@ -9,9 +9,6 @@ public final class AppModel {
     public static let lastOrgKey = "lastOrg"
     public static let queueGroupedKey = "queueGrouped"
 
-    /// 画面がある表示。ボードは、段階 4 で足す。
-    public static let availableViews: [AppView] = [.queue, .requests, .plans]
-
     public private(set) var view: AppView
     public private(set) var org: String?
     /// ウィンドウが見えているか。最小化、アプリを隠した、ほかのウィンドウに全部隠れたときは false（設計 8.7）。
@@ -23,26 +20,29 @@ public final class AppModel {
     public let queue: QueueModel
     public let requests: RequestsModel
     public let plans: PlansModel
+    public let board: BoardModel
     public let toasts: ToastCenter
 
     private var generation = 0
     private let defaults: UserDefaults
     /// 前回の org。最初の一覧で org の一覧が分かるまで、使わずに持っておく。
     private var savedOrg: String?
-    /// org を all に戻したあとの、進行中とプランの読み直し。テストが待つために持つ。
+    /// org を all に戻したあとの、キューのほかの読み直し。テストが待つために持つ。
     private(set) var fallbackTask: Task<Void, Never>?
+    /// 操作のあとの、ボードの読み直し。テストが待つために持つ。
+    private(set) var boardTask: Task<Void, Never>?
 
     public init(defaults: UserDefaults = .standard, toasts: ToastCenter) {
         self.defaults = defaults
         self.toasts = toasts
-        let savedView = defaults.string(forKey: Self.lastViewKey).flatMap(AppView.init(rawValue:))
-        view = savedView.flatMap { Self.availableViews.contains($0) ? $0 : nil } ?? .queue
+        view = defaults.string(forKey: Self.lastViewKey).flatMap(AppView.init(rawValue:)) ?? .queue
         savedOrg = defaults.string(forKey: Self.lastOrgKey).flatMap { $0.isEmpty ? nil : $0 }
         // 持ち主が無いときは、どの要求とも合わない範囲を返し、結果を捨てさせる
         let nowhere = LoadGate.Scope(generation: -1, org: nil, view: .queue, showAll: false)
         queue = QueueModel(toasts: toasts, currentScope: { nowhere })
         requests = RequestsModel(toasts: toasts, currentScope: { nowhere })
         plans = PlansModel(toasts: toasts, currentScope: { nowhere })
+        board = BoardModel(toasts: toasts, currentScope: { nowhere })
         // org 別が既定（app.js:180）
         queue.grouped = defaults.object(forKey: Self.queueGroupedKey) as? Bool ?? true
         queue.currentScope = { [weak self] in self?.scope ?? nowhere }
@@ -52,13 +52,32 @@ public final class AppModel {
         queue.onOrgFallback = { [weak self] in
             guard let self else { return }
             org = nil
-            // 進行中とプランも読み直す。次の回を待つと、無くなった org の中身が残る
-            fallbackTask = Task { await self.load([.requests, .plans]) }
+            // ほかの 3 つも読み直す。次の回を待つと、無くなった org の中身が残る
+            fallbackTask = Task { await self.load([.requests, .plans, .board]) }
         }
+        // 後回しの開け閉めは手元で描くだけなので、範囲に入れない
+        board.currentScope = { [weak self] in self?.scope(showAll: false) ?? nowhere }
+        board.onShownItemChange = { [weak self] key in
+            // ほかの表示では、キューで選んでいる項目と詳細に触らない。ボードに戻ったときに setView が出す
+            guard let self, view == .board else { return }
+            queue.showOnBoard(key)
+        }
+        queue.onItemMissing = { [weak self] key in
+            guard let self, view == .board, board.shownItem == key else { return }
+            board.itemMissing(key)
+            reloadBoardInBackground()
+        }
+        let onPosting: @MainActor () -> Void = { [weak self] in self?.board.invalidateLoads() }
+        let onPosted: @MainActor () -> Void = { [weak self] in self?.reloadBoardInBackground() }
+        queue.onPosting = onPosting
+        queue.onPosted = onPosted
+        requests.onPosting = onPosting
+        requests.onPosted = onPosted
         let onForbidden: @MainActor () -> Void = { [weak self] in self?.forbidden = true }
         queue.onForbidden = onForbidden
         requests.onForbidden = onForbidden
         plans.onForbidden = onForbidden
+        board.onForbidden = onForbidden
     }
 
     public convenience init(defaults: UserDefaults = .standard) {
@@ -82,6 +101,7 @@ public final class AppModel {
         queue.api = api
         requests.api = api
         plans.api = api
+        board.api = api
         // 切れたあとに届いた詳細は、前のプロセスで読んだもの。generation が変わる前に届くので、LoadGate では捨てられない。
         // 新しいプロセスで読み直すまで、項目への操作を受け付けないため、ここでも捨てる（設計 6.6）
         forgetLoaded()
@@ -96,6 +116,7 @@ public final class AppModel {
         queue.api = nil
         requests.api = nil
         plans.api = nil
+        board.api = nil
         forgetLoaded()
     }
 
@@ -103,6 +124,7 @@ public final class AppModel {
         queue.forgetDetail()
         requests.forget()
         plans.forget()
+        board.forget()
     }
 
     /// 前回の org を、サーバーが返した org の一覧に当てる。無ければ all。綴りだけ違うなら、一覧の綴りにする。
@@ -131,23 +153,48 @@ public final class AppModel {
     /// 起動したとき、つながり直したとき、org を変えたときは、全部を読む（app.js:95-105、設計 8.7）。
     private func loadAll() async {
         if savedOrg != nil {
-            // 前回の org に戻すかは、キューの一覧を読むと決まる。進行中は hc か rex を呼ぶので、決まる前には読まない。
+            // 前回の org に戻すかは、キューの一覧を読むと決まる。進行中とボードは hc か rex を呼ぶので、決まる前には読まない。
             // 戻したときは、loadList が全部を読んでいる
             await loadList()
-            if org == nil { await load([.requests, .plans]) }
+            if org == nil { await load([.requests, .plans, .board]) }
         } else {
-            await load([.items, .requests, .plans])
+            await load([.items, .requests, .plans, .board])
         }
     }
 
-    /// 同時に読む。進行中は hc か rex を呼ぶので遅く、順に読むと、キューの表示が待たされるため。
-    /// 終了の途中は読まない（設計 6.5）。ボードは、段階 4 で足す。
+    /// 同時に読む。進行中とボードは hc か rex を呼ぶので遅く、順に読むと、キューの表示が待たされるため。
+    /// 終了の途中は読まない（設計 6.5）。
     private func load(_ kinds: Set<LoadGate.ResourceKind>) async {
         guard !stopped else { return }
         async let items: Void = kinds.contains(.items) ? loadList() : ()
         async let requests: Void = kinds.contains(.requests) ? self.requests.load(scope: self.requests.currentScope()) : ()
         async let plans: Void = kinds.contains(.plans) ? self.plans.load(scope: self.plans.currentScope()) : ()
-        _ = await (items, requests, plans)
+        async let board: Void = kinds.contains(.board) ? loadBoard() : ()
+        _ = await (items, requests, plans, board)
+    }
+
+    /// ボードと、ボードで開いている項目の詳細を読む（app.js:983-985）。終了の途中は読まない（設計 6.5）。
+    private func loadBoard(toastFailures: Bool = true) async {
+        guard !stopped else { return }
+        await board.load(scope: board.currentScope(), toastFailures: toastFailures)
+        await loadBoardDetail(toastFailures: toastFailures)
+    }
+
+    private func loadBoardDetail(toastFailures: Bool) async {
+        guard !stopped, view == .board, board.shownItem != nil else { return }
+        await queue.loadDetail(scope: scope, toastFailures: toastFailures)
+    }
+
+    /// 操作のあとに、ボードを出していれば読み直す（app.js:510-514、1118-1122）。
+    /// 終わりを待たせない。ボードは hc か rex を呼ぶので遅く、待つと、回答のあとにコメント欄を出るのが遅れるため。
+    /// 開いている項目の詳細は、ボードを待たずに先にも読む。
+    private func reloadBoardInBackground() {
+        guard view == .board else { return }
+        boardTask = Task {
+            async let detail: Void = loadBoardDetail(toastFailures: false)
+            async let board: Void = loadBoard(toastFailures: false)
+            _ = await (detail, board)
+        }
     }
 
     /// 終了の途中は読まない（設計 6.5）。
@@ -191,7 +238,7 @@ public final class AppModel {
     }
 
     public func setView(_ next: AppView) async {
-        guard next != view, Self.availableViews.contains(next) else { return }
+        guard next != view else { return }
         view = next
         queue.comment.leave() // app.js:553
         defaults.set(next.rawValue, forKey: Self.lastViewKey)
@@ -199,12 +246,16 @@ public final class AppModel {
             // 前に出していた詳細は古い。読み直すまで、項目への操作を受け付けない（app.js:560）
             queue.forgetDetail()
             await loadList()
+        } else if next == .board {
+            // 開いたままの項目は、遅いボードを待たずに読み直す。無ければ、キューで出していた詳細を捨てる（app.js:561）
+            queue.showOnBoard(board.shownItem)
+            await loadBoard()
         }
     }
 
     /// 表示を順に切り替える（app.js:565-568）。
     public func switchView(_ delta: Int) async {
-        let views = Self.availableViews
+        let views = AppView.allCases
         let i = views.firstIndex(of: view) ?? 0
         await setView(views[((i + delta) % views.count + views.count) % views.count])
     }
@@ -221,11 +272,11 @@ public final class AppModel {
         case .plans:
             plans.showAll.toggle()
             await load([.plans])
-        case .board: break
+        case .board: board.toggleFold()
         }
     }
 
-    /// 紐づいた項目を、キューの表示で開く（app.js:834-841）。
+    /// 進行中の依頼に紐づいた項目を、キューの表示で開く（app.js:834-841）。ボードでは BoardModel.openItem で、ボードの中で開く。
     public func openItem(_ it: Item) async {
         queue.prepareToOpen(it)
         await setView(.queue)
@@ -243,7 +294,28 @@ public final class AppModel {
         case .queue: queue.select(selectionAfterMove(queue.selection, order: queue.items.map(\.key), delta: delta))
         case .requests: requests.move(delta)
         case .plans: plans.move(delta)
-        case .board: break
+        case .board: board.move(delta)
+        }
+    }
+
+    // MARK: 操作の対象
+
+    /// 画面に出ている項目の詳細。項目への操作は、これにだけ効かせる（設計 8.4）。選び直して、まだ読めていないあいだは nil。
+    public var shownDetail: ItemDetail? {
+        guard queue.detailMatchesSelection, let d = queue.detail else { return nil }
+        switch view {
+        case .queue: return d
+        case .board: return board.shownItem == d.key ? d : nil
+        case .requests, .plans: return nil
+        }
+    }
+
+    /// 画面に詳細が出ている依頼。依頼への操作は、これにだけ効かせる。
+    public var shownRequest: RequestView? {
+        switch view {
+        case .requests: requests.selected
+        case .board: board.shownRequest
+        case .queue, .plans: nil
         }
     }
 }

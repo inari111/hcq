@@ -126,3 +126,25 @@ func makePlan(_ path: String = "/p/a.md", _ extra: [String: Any] = [:]) -> PlanV
 func makePlansResponse(_ jsons: [[String: Any]]) -> PlansResponse {
     decode(PlansResponse.self, ["plans": jsons])
 }
+
+/// ボードのカード。kind が request なら、同じ org と id の依頼を付ける。`request` は、その依頼の JSON に足す欄。
+func makeCardJSON(
+    _ id: String, kind: String = "request", org: String = "alpha", column: String = "working", folded: Bool = false,
+    state: String = "working", request: [String: Any] = [:], extra: [String: Any] = [:]
+) -> [String: Any] {
+    var j: [String: Any] = ["kind": kind, "org": org, "id": id, "title": "t-\(id)", "column": column, "folded": folded]
+    if kind == "request" { j["request"] = makeRequestJSON(org: org, id: id, state: state, extra: request) }
+    for (k, v) in extra { j[k] = v }
+    return j
+}
+
+func makeBoardResponse(_ jsons: [[String: Any]], hiddenDone: Int = 0, childErrors: [String: String] = [:]) -> BoardResponse {
+    decode(BoardResponse.self, ["cards": jsons, "hidden_done": hiddenDone, "child_errors": childErrors])
+}
+
+func makeCard(
+    _ id: String, kind: String = "request", org: String = "alpha", column: String = "working", folded: Bool = false,
+    state: String = "working", request: [String: Any] = [:], extra: [String: Any] = [:]
+) -> BoardCard {
+    makeBoardResponse([makeCardJSON(id, kind: kind, org: org, column: column, folded: folded, state: state, request: request, extra: extra)]).cards[0]
+}

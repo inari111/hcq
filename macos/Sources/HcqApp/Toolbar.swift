@@ -10,7 +10,7 @@ struct Toolbar: View {
         let app = env.app
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                ForEach(AppModel.availableViews, id: \.self) { view in
+                ForEach(AppView.allCases, id: \.self) { view in
                     viewButton(view, selected: view == app.view)
                 }
                 Spacer()
@@ -76,13 +76,13 @@ struct Toolbar: View {
         .buttonStyle(.plain)
     }
 
-    /// 表示のボタンの件数（app.js:590-596）。ボードは段階 4 で足す。
+    /// 表示のボタンの件数（app.js:590-596）。
     private func count(_ view: AppView) -> Int {
         switch view {
         case .queue: env.app.queue.items.filter { $0.status == "open" }.count
         case .requests: RequestLabels.activeCount(env.app.requests.list)
         case .plans: PlanLabels.unfinishedCount(env.app.plans.plans)
-        case .board: 0
+        case .board: BoardNav.yourTurnCount(env.app.board.cards)
         }
     }
 
@@ -91,7 +91,8 @@ struct Toolbar: View {
         switch app.view {
         case .queue: ItemLabels.queueCountText(app.queue.items)
         case .requests: RequestLabels.childErrorNote(hcError: app.requests.hcError, rexError: app.requests.rexError)
-        case .plans, .board: ""
+        case .plans: ""
+        case .board: BoardLabels.childErrorNote(app.board.childErrors)
         }
     }
 
@@ -100,7 +101,7 @@ struct Toolbar: View {
         case .queue: app.queue.showAll
         case .requests: app.requests.showAll
         case .plans: app.plans.showAll
-        case .board: false
+        case .board: app.board.foldOpen
         }
     }
 

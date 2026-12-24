@@ -17,13 +17,16 @@ public enum RequestLabels {
 
     /// 表示上の状態の印（app.js:655-658）。
     public static func viewTag(_ r: RequestView) -> (text: String, style: TagStyle) {
-        let style: TagStyle = switch r.view {
+        (r.viewLabel, viewStyle(r.view))
+    }
+
+    static func viewStyle(_ view: String) -> TagStyle {
+        switch view {
         case "your-turn": .accent
         case "stale": .warn
         case "done": .ok
         default: .plain
         }
-        return (r.viewLabel, style)
     }
 
     /// 閉じた知らせの届けの印（app.js:155-159、703）。

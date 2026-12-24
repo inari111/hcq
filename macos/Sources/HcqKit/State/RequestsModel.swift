@@ -9,6 +9,10 @@ public final class RequestsModel {
     public var currentScope: @MainActor () -> LoadGate.Scope
     /// 403 は token か Origin の誤り。hcq serve を起動し直す案内は app 側が出す（設計 7.2）。
     public var onForbidden: (@MainActor () -> Void)?
+    /// POST の前と後に呼ぶ。ほかの一覧が、POST の前の中身を返しうる読み込みを捨てるため（設計 8.4）。
+    var onPosting: (@MainActor () -> Void)?
+    /// POST の後の読み直しのときに呼ぶ。ほかの一覧も読み直すため（app.js:1118-1122）。
+    var onPosted: (@MainActor () -> Void)?
 
     public private(set) var list: [RequestView] = []
     public private(set) var unlinked: [Terminal] = []
@@ -26,6 +30,8 @@ public final class RequestsModel {
     /// タイムラインを全部出している依頼
     public private(set) var timelineExpanded: Set<String> = []
 
+    /// 閉じた依頼と、閉じた時刻。読み直しは数秒かかることがあり、それまで画面には閉じる前の依頼が残る。
+    private var closedAt: [String: Date] = [:]
     private var gate = LoadGate()
     private let toasts: ToastCenter
 
@@ -102,12 +108,19 @@ public final class RequestsModel {
 
     // MARK: 依頼への操作
 
+    /// 閉じる確認を出してよいか。送り中か、閉じる前の中身のまま残っている依頼では出さない。同じ依頼に 2 回送らないため（設計 7.1）。
+    public func canClose(_ r: RequestView) -> Bool {
+        guard api != nil, !r.isClosed, !busy.contains(r.key) else { return false }
+        return closedAt[r.key].map { r.updatedAt > $0 } ?? true
+    }
+
     /// 依頼を閉じて、司令塔に知らせる。画面からは開き直せないので、確かめてから呼ぶ（app.js:843-850）。
     /// `r` は、確認を開いたときの依頼。そのあと選び直していても、`r` を閉じる（設計 8.4）。
     public func close(_ r: RequestView) async {
-        guard let api, !r.isClosed,
+        guard let api, canClose(r),
               let res = await post(r, { () async throws(APIError) in try await api.closeRequest(org: r.org, id: r.id) })
         else { return }
+        closedAt[r.key] = res.updatedAt
         switch res.delivery?.state {
         case "undelivered": toasts.show("閉じた（未配達: \(res.delivery?.error ?? "")。d で送り直す）")
         case "pending": toasts.show("閉じた（司令塔には、待ち受けが知らせる）")
@@ -141,10 +154,10 @@ public final class RequestsModel {
         guard !busy.contains(r.key) else { return nil }
         busy.insert(r.key)
         // POST の前と途中に始まった読み込みは、POST の前の中身を返しうるので捨てる（設計 8.4）
-        gate.invalidate(.requests)
+        invalidateLoads()
         let result: Result<Request, APIError>
         do throws(APIError) { result = .success(try await send()) } catch { result = .failure(error) }
-        gate.invalidate(.requests)
+        invalidateLoads()
         busy.remove(r.key)
         switch result {
         case .success(let res):
@@ -157,5 +170,13 @@ public final class RequestsModel {
         }
     }
 
-    private func reloadAfterPost() async { await load(scope: currentScope(), toastFailures: false) }
+    private func invalidateLoads() {
+        gate.invalidate(.requests)
+        onPosting?()
+    }
+
+    private func reloadAfterPost() async {
+        onPosted?()
+        await load(scope: currentScope(), toastFailures: false)
+    }
 }

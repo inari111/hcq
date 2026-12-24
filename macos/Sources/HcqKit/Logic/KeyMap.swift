@@ -6,7 +6,7 @@ public enum KeyAction: Equatable, Sendable {
     case move(Int), switchOrg(Int), switchView(Int), toggleAll, help, choose(Int)
     case primary, reject, comment, reply, snooze, brain, copy, openEvidence, redeliver
     case closeRequest, redeliverRequest, copyAttach, copyPlanPath
-    // ボードのキーは、段階 4 で足す
+    case moveColumn(Int), boardEnter, boardEscape
 }
 
 public struct KeyContext: Sendable {
@@ -23,24 +23,29 @@ public struct KeyContext: Sendable {
     public var detail: ItemDetail?
     /// 出している詳細が、選んでいる項目の詳細か（設計 8.4 節）
     public var detailMatchesSelection: Bool
-    /// 進行中で選んでいる依頼
+    /// 進行中で選んでいる依頼か、ボードで詳細を出している依頼
     public var request: RequestView?
     /// プランで選んでいるプラン
     public var plan: PlanView?
+    /// ボードで選んでいるカードがある
+    public var boardCard: Bool
+    /// ボードで詳細を開いている
+    public var boardOpen: Bool
 
     public init(view: AppView, textFocused: Bool = false, controlFocused: Bool = false,
                 markedText: Bool = false, modifiers: Set<Modifier> = [], isRepeat: Bool = false,
                 modalOpen: Bool = false, detail: ItemDetail? = nil, detailMatchesSelection: Bool = false,
-                request: RequestView? = nil, plan: PlanView? = nil) {
+                request: RequestView? = nil, plan: PlanView? = nil,
+                boardCard: Bool = false, boardOpen: Bool = false) {
         self.view = view; self.textFocused = textFocused; self.controlFocused = controlFocused
         self.markedText = markedText; self.modifiers = modifiers; self.isRepeat = isRepeat
         self.modalOpen = modalOpen; self.detail = detail; self.detailMatchesSelection = detailMatchesSelection
-        self.request = request; self.plan = plan
+        self.request = request; self.plan = plan; self.boardCard = boardCard; self.boardOpen = boardOpen
     }
 }
 
 /// 1 文字のキーを、動きに変える。nil は、そのまま流す（app.js:493-508、516-543）。
-/// `key` は、Shift を反映した文字（"V"、"?"）か、"Tab"、"Return"。
+/// `key` は、Shift を反映した文字（"V"、"?"）か、"Tab"、"Return"、"Escape"。
 public func keyAction(_ key: String, _ ctx: KeyContext) -> KeyAction? {
     // 文字の欄、変換中、シート・ダイアログの表示中は、裏の画面を操作しない（app.js:494、設計 8.5 節）
     if ctx.textFocused || ctx.markedText || ctx.modalOpen { return nil }
@@ -54,6 +59,7 @@ public func keyAction(_ key: String, _ ctx: KeyContext) -> KeyAction? {
         switch key {
         case "j": return .move(1)
         case "k": return .move(-1)
+        case "h", "l": return ctx.view == .board ? boardKeyAction(key, ctx) : nil
         default: return nil
         }
     }
@@ -74,7 +80,7 @@ public func keyAction(_ key: String, _ ctx: KeyContext) -> KeyAction? {
     case .queue: return itemKeyAction(key, ctx)
     case .requests: return ctx.request.flatMap { requestKeyAction(key, $0) }
     case .plans: return key == "y" && ctx.plan != nil ? .copyPlanPath : nil
-    case .board: return nil
+    case .board: return boardKeyAction(key, ctx)
     }
 }
 
@@ -86,6 +92,17 @@ private func requestKeyAction(_ key: String, _ r: RequestView) -> KeyAction? {
     // 生きている子が無くても受ける。無いことを知らせるため（app.js:872）
     case "y": return .copyAttach
     default: return nil
+    }
+}
+
+/// ボードのキー（app.js:1300-1320）。カードに効くキーは、詳細を開いているときだけ受ける。見えていないものに効かせないため。
+private func boardKeyAction(_ key: String, _ ctx: KeyContext) -> KeyAction? {
+    switch key {
+    case "h": return .moveColumn(-1)
+    case "l": return .moveColumn(1)
+    case "Return": return ctx.boardCard ? .boardEnter : nil
+    case "Escape": return ctx.boardOpen ? .boardEscape : nil
+    default: return ctx.request.map { requestKeyAction(key, $0) } ?? itemKeyAction(key, ctx)
     }
 }
 

@@ -137,6 +137,9 @@ final class KeyRouter {
             guard let r = app.requests.selected else { return }
             let text = RequestLabels.attachCommand(r)
             app.requests.copyFinished(text: text, error: text.flatMap(Self.writeToPasteboard))
+        case .moveColumn(let delta): app.board.moveColumn(delta)
+        case .boardEnter: app.board.enter()
+        case .boardEscape: app.board.escape()
         case .copyPlanPath:
             guard let p = app.plans.selected else { return }
             app.plans.copyFinished(error: Self.writeToPasteboard(p.path))
