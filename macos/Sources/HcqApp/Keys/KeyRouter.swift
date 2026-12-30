@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import HcqKit
 import Observation
 
@@ -58,7 +59,7 @@ final class KeyRouter {
         let ctx = KeyContext(
             view: env.app.view,
             textFocused: textView?.isEditable ?? false,
-            controlFocused: responder is NSControl,
+            controlFocused: responder is NSControl && !Self.isInVideo(responder),
             markedText: marked,
             modifiers: Self.modifiers(event.modifierFlags),
             // 押しっぱなしは 1 回として扱う。回答や切り替えが続けて起きないようにする（設計 7.1）
@@ -82,6 +83,17 @@ final class KeyRouter {
             guard let c = event.charactersIgnoringModifiers, !c.isEmpty else { return nil }
             return c
         }
+    }
+
+    /// 動画の再生の部品の中か。部品は、画面に出たときに自分のボタンへフォーカスを取る。ユーザーが選んだボタンではないので、
+    /// ふつうのボタンと同じに扱うと、動画の付いた項目でだけ Tab が「…も表示」を切り替えなくなる。
+    private static func isInVideo(_ responder: NSResponder?) -> Bool {
+        var view = responder as? NSView
+        while let v = view {
+            if v is AVPlayerView { return true }
+            view = v.superview
+        }
+        return false
     }
 
     private static func modifiers(_ flags: NSEvent.ModifierFlags) -> Set<Modifier> {
