@@ -1,0 +1,17 @@
+{
+  "body": {
+    "area": "ux",
+    "brain": true,
+    "created_at": "2026-11-12T08:30:00+09:00",
+    "from": "acme-lead",
+    "id": "20261112-0830-ux-02",
+    "org": "acme",
+    "priority": "P3",
+    "status": "open",
+    "title": "色を変えた",
+    "turn": "user",
+    "type": "fyi"
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 200
+}

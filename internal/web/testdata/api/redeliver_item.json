@@ -1,0 +1,25 @@
+{
+  "body": {
+    "answer": {
+      "action": "approve",
+      "at": "2026-11-12T08:25:00+09:00",
+      "via": "web"
+    },
+    "area": "infra",
+    "created_at": "2026-11-12T08:20:00+09:00",
+    "delivery": {
+      "at": "2026-11-12T09:00:00+09:00",
+      "attempts": 2,
+      "state": "delivered"
+    },
+    "from": "acme-lead",
+    "id": "20261112-0820-infra-01",
+    "org": "acme",
+    "priority": "P2",
+    "status": "answered",
+    "title": "インフラの変更を確認",
+    "type": "review"
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 200
+}

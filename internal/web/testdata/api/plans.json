@@ -1,0 +1,70 @@
+{
+  "body": {
+    "plans": [
+      {
+        "done": 1,
+        "finished": true,
+        "folder": "20261101-done",
+        "has_todo": true,
+        "missing": false,
+        "name": "古い設定の整理",
+        "org": "acme",
+        "path": "<ROOT>/src/acme/blog/plans/20261101-done/done.md",
+        "registered": false,
+        "repo": "blog",
+        "title": "古い設定の整理",
+        "todos": [
+          {
+            "done": true,
+            "text": "設定を消す"
+          }
+        ],
+        "too_many": false,
+        "total": 1
+      },
+      {
+        "done": 1,
+        "finished": false,
+        "folder": "20261115-move",
+        "has_todo": true,
+        "missing": false,
+        "name": "記事 API の移行",
+        "next": "段階 2 両方に書く",
+        "org": "acme",
+        "path": "<ROOT>/src/acme/blog/plans/20261115-move/move.md",
+        "registered": false,
+        "repo": "blog",
+        "state": "実装中",
+        "title": "記事 API の移行",
+        "todos": [
+          {
+            "done": true,
+            "text": "段階 1"
+          },
+          {
+            "done": false,
+            "text": "段階 2 両方に書く"
+          }
+        ],
+        "too_many": false,
+        "total": 2
+      },
+      {
+        "done": 0,
+        "finished": false,
+        "folder": "x",
+        "has_todo": false,
+        "missing": true,
+        "name": "gone",
+        "org": "acme",
+        "path": "<ROOT>/src/acme/gone/plans/x/gone.md",
+        "registered": true,
+        "repo": "gone",
+        "too_many": false,
+        "total": 0
+      }
+    ]
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 200
+}

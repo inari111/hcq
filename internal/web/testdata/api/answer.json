@@ -1,0 +1,60 @@
+{
+  "body": {
+    "answer": {
+      "action": "choose",
+      "at": "2026-11-12T09:00:00+09:00",
+      "choice": "A",
+      "comment": "段階的に進める",
+      "via": "web"
+    },
+    "area": "blog",
+    "brain_prediction": {
+      "choice": "A",
+      "why": "過去の移行は段階的に進めた"
+    },
+    "created_at": "2026-11-12T08:00:00+09:00",
+    "delivery": {
+      "at": "2026-11-12T09:00:00+09:00",
+      "attempts": 1,
+      "state": "delivered"
+    },
+    "evidence": [
+      "shot.png"
+    ],
+    "from": "acme-lead",
+    "id": "20261112-0800-blog-01",
+    "links": [
+      "https://example.com/acme/blog/pull/1"
+    ],
+    "options": [
+      {
+        "key": "A",
+        "label": "段階的に移す",
+        "recommended": true
+      },
+      {
+        "key": "B",
+        "label": "一度に切り替える"
+      }
+    ],
+    "org": "acme",
+    "priority": "P1",
+    "status": "answered",
+    "summary": "旧 API の利用者は 3 社",
+    "thread": [
+      {
+        "at": "2026-11-12T08:10:00+09:00",
+        "changed": [
+          "summary"
+        ],
+        "from": "acme-lead",
+        "role": "agent",
+        "text": "利用者の数を足した"
+      }
+    ],
+    "title": "記事 API の移行方式",
+    "type": "decision"
+  },
+  "content_type": "application/json; charset=utf-8",
+  "status": 200
+}
