@@ -39,7 +39,8 @@ struct TimelineView: View {
                 .font(.caption)
                 .foregroundStyle(Tint.muted)
                 .frame(minWidth: 48, alignment: .leading)
-            if !e.who.isEmpty { Text(verbatim: e.who).fontWeight(.semibold) }
+            // 文が先に幅を取るので、縮まないようにする。縮むと、名前が 1 文字ずつ縦に割れる（app.css の .who の flex: none と同じ）
+            if !e.who.isEmpty { Text(verbatim: e.who).fontWeight(.semibold).fixedSize() }
             Text(verbatim: e.text)
                 .foregroundStyle(e.warn ? AnyShapeStyle(Tint.ngText) : AnyShapeStyle(.primary))
                 .multilineTextAlignment(.leading)
