@@ -1,4 +1,5 @@
 import AppKit
+import AVKit
 import HcqKit
 import Observation
 
@@ -18,6 +19,7 @@ final class KeyRouter {
     @ObservationIgnored private var monitor: Any?
     @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var env: AppEnvironment?
+    @ObservationIgnored private var held = HeldKey()
     /// 今出しているコメント欄と、その欄がどの項目のものか。項目が変わると、新しい欄に入れ替わる
     @ObservationIgnored private(set) weak var commentView: NSTextView?
     @ObservationIgnored private var commentKey: ItemKey?
@@ -30,7 +32,7 @@ final class KeyRouter {
         guard monitor == nil else { return }
         // onKeyPress ではなくイベントの監視で受ける。SwiftUI は Tab をフォーカスの移動に取りやすいため（設計 8.5）
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let consumed = MainActor.assumeIsolated { self?.handle(event) ?? false }
+            let consumed = MainActor.assumeIsolated { self?.keyDown(event) ?? false }
             return consumed ? nil : event
         }
         // クリックは消費しない。押したボタンや行は、そのまま動く
@@ -49,6 +51,18 @@ final class KeyRouter {
 
     // MARK: キー
 
+    private func keyDown(_ event: NSEvent) -> Bool {
+        if held.swallows(event.keyCode, isRepeat: event.isARepeat, modalOpen: event.window !== window || modalOpen) { return true }
+        let consumed = handle(event)
+        if !event.isARepeat { held.pressed(event.keyCode, handled: consumed) }
+        return consumed
+    }
+
+    /// 確認かシートを出しているか。状態を変えてから画面に出るまでに間があるので、状態も見る。
+    private var modalOpen: Bool {
+        confirmingClose || showingHelp || window?.attachedSheet != nil || NSApp.modalWindow != nil
+    }
+
     /// 処理したら true。true のときだけイベントを消費し、それ以外はそのまま流す（設計 8.5）。
     private func handle(_ event: NSEvent) -> Bool {
         // メインのウィンドウのキーだけを受ける。シートや確認のダイアログが前にあるあいだは、裏の画面を操作しない
@@ -64,13 +78,12 @@ final class KeyRouter {
         let ctx = KeyContext(
             view: app.view,
             textFocused: textView?.isEditable ?? false,
-            controlFocused: responder is NSControl,
+            controlFocused: responder is NSControl && !Self.isInVideo(responder),
             markedText: marked,
             modifiers: Self.modifiers(event.modifierFlags),
             // 押しっぱなしは 1 回として扱う。回答や切り替えが続けて起きないようにする（設計 7.1）
             isRepeat: event.isARepeat,
-            // 確認とシートは、状態を変えてから画面に出るまでに間がある。そのあいだのキーも、裏の画面に効かせない
-            modalOpen: confirmingClose || showingHelp || window.attachedSheet != nil || NSApp.modalWindow != nil,
+            modalOpen: modalOpen,
             detail: app.shownDetail,
             detailMatchesSelection: app.shownDetail != nil,
             request: app.shownRequest,
@@ -93,6 +106,17 @@ final class KeyRouter {
             guard let c = event.charactersIgnoringModifiers, !c.isEmpty else { return nil }
             return c
         }
+    }
+
+    /// 動画の再生の部品の中か。部品は、画面に出たときに自分のボタンへフォーカスを取る。ユーザーが選んだボタンではないので、
+    /// ふつうのボタンと同じに扱うと、動画の付いた項目でだけ Tab が「…も表示」を切り替えなくなる。
+    private static func isInVideo(_ responder: NSResponder?) -> Bool {
+        var view = responder as? NSView
+        while let v = view {
+            if v is AVPlayerView { return true }
+            view = v.superview
+        }
+        return false
     }
 
     private static func modifiers(_ flags: NSEvent.ModifierFlags) -> Set<Modifier> {

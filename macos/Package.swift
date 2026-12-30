@@ -6,7 +6,8 @@ let package = Package(
     platforms: [.macOS(.v14)],
     targets: [
         .target(name: "HcqKit"),
-        .executableTarget(name: "HcqApp", dependencies: ["HcqKit"]),
+        // AVKit は、import だけではリンクされない。無いと、動画の証跡を出すときに AVPlayerView が見つからず、アプリが落ちる
+        .executableTarget(name: "HcqApp", dependencies: ["HcqKit"], linkerSettings: [.linkedFramework("AVKit")]),
         .testTarget(name: "HcqKitTests", dependencies: ["HcqKit"], resources: [.copy("Fixtures")]),
     ]
 )
