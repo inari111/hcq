@@ -17,6 +17,8 @@ struct SettingsView: View {
             }
             Text("変更は、次の起動か「hcq serve を再起動」から効く")
                 .font(.caption).foregroundStyle(.secondary)
+            // 環境変数を直したあと、hc と rex を読めるようになったかをここで確かめる（設計 6.4）
+            DiagnosticsView()
         }
         .padding()
         .frame(width: 460)

@@ -1,0 +1,96 @@
+import Foundation
+
+public enum Modifier: Hashable, Sendable { case command, control, option, shift }
+
+public enum KeyAction: Equatable, Sendable {
+    case move(Int), switchOrg(Int), switchView(Int), toggleAll, help, choose(Int)
+    case primary, reject, comment, reply, snooze, brain, copy, openEvidence, redeliver
+    // 依頼とボードのキーは、段階 3、4 で足す
+}
+
+public struct KeyContext: Sendable {
+    public var view: AppView
+    /// 文字の欄にフォーカスがある
+    public var textFocused: Bool
+    /// ボタンなどにフォーカスがある。Tab と Return は、ふつうのフォーカス移動と押下に回す
+    public var controlFocused: Bool
+    /// IME で変換中
+    public var markedText: Bool
+    public var modifiers: Set<Modifier>
+    public var isRepeat: Bool
+    public var modalOpen: Bool
+    public var detail: ItemDetail?
+    /// 出している詳細が、選んでいる項目の詳細か（設計 8.4 節）
+    public var detailMatchesSelection: Bool
+
+    public init(view: AppView, textFocused: Bool = false, controlFocused: Bool = false,
+                markedText: Bool = false, modifiers: Set<Modifier> = [], isRepeat: Bool = false,
+                modalOpen: Bool = false, detail: ItemDetail? = nil, detailMatchesSelection: Bool = false) {
+        self.view = view; self.textFocused = textFocused; self.controlFocused = controlFocused
+        self.markedText = markedText; self.modifiers = modifiers; self.isRepeat = isRepeat
+        self.modalOpen = modalOpen; self.detail = detail; self.detailMatchesSelection = detailMatchesSelection
+    }
+}
+
+/// 1 文字のキーを、動きに変える。nil は、そのまま流す（app.js:493-508、516-543）。
+/// `key` は、Shift を反映した文字（"V"、"?"）か、"Tab"、"Return"。
+public func keyAction(_ key: String, _ ctx: KeyContext) -> KeyAction? {
+    // 文字の欄、変換中、シート・ダイアログの表示中は、裏の画面を操作しない（app.js:494、設計 8.5 節）
+    if ctx.textFocused || ctx.markedText || ctx.modalOpen { return nil }
+    // ⌘・Ctrl・Option 付きは、ショートカットなので 1 文字のキーに使わない（app.js:495）。Shift は文字に含まれる
+    if !ctx.modifiers.isDisjoint(with: [.command, .control, .option]) { return nil }
+    // ボタンにフォーカスがあるときの Tab と Return は、ふつうのフォーカス移動と押下に回す
+    if ctx.controlFocused, key == "Tab" || key == "Return" { return nil }
+
+    // 押しっぱなしで繰り返すのは、移動だけ。回答や切り替えが連続して起きるのを防ぐ
+    if ctx.isRepeat {
+        switch key {
+        case "j": return .move(1)
+        case "k": return .move(-1)
+        default: return nil
+        }
+    }
+
+    switch key {
+    case "j": return .move(1)
+    case "k": return .move(-1)
+    case "?": return .help
+    case "]": return .switchOrg(1)
+    case "[": return .switchOrg(-1)
+    case "v": return .switchView(1)
+    case "V": return .switchView(-1)
+    case "Tab": return .toggleAll
+    default: break
+    }
+
+    // ここから先は、キューの詳細への操作。別の項目の詳細が出ているあいだは受けない（設計 8.4 節）
+    guard ctx.view == .queue, ctx.detailMatchesSelection, let d = ctx.detail else { return nil }
+    let open = d.status == "open"
+    if key.count == 1, let n = Int(key), (1...9).contains(n) {
+        // app.js:518-519。選択肢が無い番号は何もしない
+        // answer() は open でない項目を断る（app.js:410）
+        return d.type == "decision" && open && n <= d.options.count ? .choose(n) : nil
+    }
+    switch key {
+    case "a": return d.primaryAction.isEmpty || !open ? nil : .primary
+    case "r": return !d.negativeAction.isEmpty && open ? .reject : nil
+    case "c": return open ? .comment : nil
+    case "m": return open ? .reply : nil
+    case "s": return open ? .snooze : nil
+    case "b": return .brain
+    case "y": return d.copy.isEmpty ? nil : .copy
+    case "o": return d.evidence.isEmpty ? nil : .openEvidence
+    case "d": return d.delivery?.state == "undelivered" ? .redeliver : nil
+    default: return nil
+    }
+}
+
+/// 押しっぱなしの 2 回目からを、何もせずに消費するか。消費するのは、1 回目なら処理するキーだけ（設計 8.5）。
+/// 流すと、受け手が無いのでビープが鳴り、Tab はフォーカスを動かす。1 回目でも処理しないキーと、
+/// 文字の欄・変換中・シートのときのキーは、入力の側に渡すため流す。
+public func swallowsRepeat(_ key: String, _ ctx: KeyContext) -> Bool {
+    guard ctx.isRepeat, keyAction(key, ctx) == nil else { return false }
+    var first = ctx
+    first.isRepeat = false
+    return keyAction(key, first) != nil
+}

@@ -27,6 +27,7 @@ public protocol HcqAPI: Sendable {
     func redeliverRequest(org: String, id: String) async throws(APIError) -> Request
     func plans(org: String?, all: Bool) async throws(APIError) -> PlansResponse
     func board(org: String?) async throws(APIError) -> BoardResponse
+    func evidenceURL(_ key: ItemKey, name: String) -> URL
 }
 
 public final class APIClient: HcqAPI {

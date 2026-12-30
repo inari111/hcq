@@ -4,7 +4,7 @@ import os
 @testable import HcqKit
 
 @MainActor
-struct ServeProcessTests {
+@Suite(.timeLimit(.minutes(1))) struct ServeProcessTests {
     private let readyToken = "0123456789abcdef0123456789abcdef"
 
     private func fixture(_ name: String) throws -> String {

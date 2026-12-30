@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import HcqKit
 
-struct APIClientTests {
+@Suite(.timeLimit(.minutes(1))) struct APIClientTests {
     private let key = ItemKey(org: "acme", id: "01ABC")
 
     private func client(_ reply: StubURLProtocol.Reply) -> (APIClient, Int) {

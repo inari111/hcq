@@ -1,7 +1,7 @@
 import Testing
 @testable import HcqKit
 
-struct APIErrorTests {
+@Suite(.timeLimit(.minutes(1))) struct APIErrorTests {
     @Test func localizedDescriptionIsJapaneseWithMessage() {
         let cases: [(APIError, [String])] = [
             (.transport("サーバーに接続できない"), ["つながらない", "サーバーに接続できない"]),

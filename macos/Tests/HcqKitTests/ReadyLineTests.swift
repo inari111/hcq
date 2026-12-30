@@ -1,7 +1,7 @@
 import Testing
 @testable import HcqKit
 
-struct ReadyLineTests {
+@Suite(.timeLimit(.minutes(1))) struct ReadyLineTests {
     private let token = "0123456789abcdef0123456789abcdef"
 
     private func line(event: String = "hcq.ready", proto: Int = 1, port: Int = 52341, token: String? = nil) -> String {
