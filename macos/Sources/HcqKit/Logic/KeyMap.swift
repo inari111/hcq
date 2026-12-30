@@ -112,6 +112,23 @@ private func itemKeyAction(_ key: String, _ ctx: KeyContext) -> KeyAction? {
     }
 }
 
+/// メインのウィンドウで処理したキーを、押し続けているあいだ覚える。
+/// 確認やシートを出すキーを押し続けると、2 回目からは確認やシートに届く。受け手が無いので、流すとビープが鳴り続ける。
+/// 押し直した Return と Esc は 1 回目として届くので、確認やシートはふつうに受け取れる。
+public struct HeldKey: Sendable {
+    private var code: UInt16?
+
+    public init() {}
+
+    /// 押した 1 回目を覚える。メインのウィンドウで処理しなかったキーは、続きも流すので覚えない。
+    public mutating func pressed(_ code: UInt16, handled: Bool) { self.code = handled ? code : nil }
+
+    /// 確認やシートに届いた続きを、消費するか。
+    public func swallows(_ code: UInt16, isRepeat: Bool, modalOpen: Bool) -> Bool {
+        isRepeat && modalOpen && self.code == code
+    }
+}
+
 /// 押しっぱなしの 2 回目からを、何もせずに消費するか。消費するのは、1 回目なら処理するキーだけ（設計 8.5）。
 /// 流すと、受け手が無いのでビープが鳴り、Tab はフォーカスを動かす。1 回目でも処理しないキーと、
 /// 文字の欄・変換中・シートのときのキーは、入力の側に渡すため流す。

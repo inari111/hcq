@@ -173,6 +173,25 @@ import Testing
         #expect(!swallowsRepeat("k", ctx(isRepeat: true)))
     }
 
+    // x や ? で確認やシートを出したあとも押し続けたときの続きは、ビープを鳴らさないように消費する
+    @Test func heldKeySwallowedInModal() {
+        let x: UInt16 = 7, ret: UInt16 = 36, esc: UInt16 = 53
+        var held = HeldKey()
+        #expect(!held.swallows(x, isRepeat: true, modalOpen: true)) // まだ何も押していない
+        held.pressed(x, handled: true)
+        #expect(held.swallows(x, isRepeat: true, modalOpen: true))
+        #expect(!held.swallows(x, isRepeat: true, modalOpen: false)) // メインのウィンドウでは swallowsRepeat が決める
+        #expect(!held.swallows(x, isRepeat: false, modalOpen: true)) // 押し直し
+
+        // 確認の Return と Esc は、押したときも、押し続けたときも渡す
+        for key in [ret, esc] {
+            #expect(!held.swallows(key, isRepeat: false, modalOpen: true))
+            held.pressed(key, handled: false)
+            #expect(!held.swallows(key, isRepeat: true, modalOpen: true))
+        }
+        #expect(!held.swallows(x, isRepeat: true, modalOpen: true)) // 別のキーを押したら、前のキーは忘れる
+    }
+
     // 1 回目でも処理しないキーと、入力の側に渡すときのキーは、押しっぱなしでも流す
     @Test func heldKeysPassThroughWhenNotHandled() {
         let closed = makeDetail(status: "answered", primaryAction: "approve", negativeAction: "reject")
