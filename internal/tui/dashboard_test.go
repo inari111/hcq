@@ -85,6 +85,7 @@ func dashSetupWith(t *testing.T, w, h int, plans bool) *dash {
 	src := &overview.Source{Queues: reg, Plans: &plan.Scanner{Src: srcDir, Root: root}, Sender: sender, Now: func() time.Time { return now }}
 	reqs := map[string]string{}
 	rs, _ := src.Requests("acme")
+	rs.Now = src.Now // id に作った時刻の分が入るので、途中で時計の分が変わっても example と id がそろうように固定する
 	for _, title := range []string{"記事 API の移行", "ログイン不具合の調査"} {
 		r, err := rs.Add(request.AddInput{Title: title})
 		if err != nil {
@@ -95,6 +96,7 @@ func dashSetupWith(t *testing.T, w, h int, plans bool) *dash {
 	rs.LinkItem(reqs["記事 API の移行"], it.ID)
 	// example の依頼は acme の「記事 API の移行」と同じ id になる（id は org ごとの連番）。子は org のラベルでも絞るので混ざらない
 	es, _ := src.Requests("example")
+	es.Now = src.Now
 	if r, err := es.Add(request.AddInput{Title: "example の依頼"}); err != nil || r.ID != reqs["記事 API の移行"] {
 		t.Fatalf("example の依頼 %+v err %v（同じ id になる前提）", r, err)
 	}
@@ -153,6 +155,30 @@ func checkSize(t *testing.T, v string, w, h int) {
 	for _, l := range strings.Split(v, "\n") {
 		if lw := lipgloss.Width(l); lw > w {
 			t.Errorf("幅 %d を超える行（%d 桁）: %q", w, lw, l)
+		}
+	}
+}
+
+// 依頼の id には作った時刻の「分」が入る。準備の途中で時計の分が変わっても id がそろうように、作成時刻は固定した時刻にする
+func TestDashSetupUsesFixedClock(t *testing.T) {
+	d := dashSetup(t, 120, 40)
+	want := d.src.Now()
+	for org, n := range map[string]int{"acme": 2, "example": 1} {
+		s, err := d.src.Requests(org)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rs, err := s.List(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rs) != n {
+			t.Fatalf("%s の依頼が %d 件ある（%d 件の前提）", org, len(rs), n)
+		}
+		for _, r := range rs {
+			if !r.CreatedAt.Equal(want) {
+				t.Errorf("%s の依頼「%s」の作成時刻 %v が、固定した時刻 %v と違う", org, r.Title, r.CreatedAt, want)
+			}
 		}
 	}
 }
