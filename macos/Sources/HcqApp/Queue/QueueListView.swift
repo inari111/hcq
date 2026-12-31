@@ -114,7 +114,7 @@ struct QueueListView: View {
                     Text(verbatim: it.area).foregroundStyle(Tint.muted)
                     if it.status != "open" { Tag(text: it.status) }
                     if it.turn == "agent" { Tag(text: "AI 対応中") }
-                    if it.turn == "user", !it.thread.isEmpty { Tag(text: "AI から返事", kind: .reply) }
+                    if it.turn == "user", !it.thread.isEmpty { Tag(text: "AI から返事", kind: .accent) }
                     if let tag = ItemLabels.deliveryTag(it) { Tag(text: tag, kind: Self.deliveryKind(it)) }
                     if it.brain { Tag(text: "brain") }
                 }
@@ -138,7 +138,7 @@ struct QueueListView: View {
     }
 
     /// 届けの印の色（app.js:155-167）。未配達と未読は赤、配達済みは緑、知らせる前は薄い字。
-    private static func deliveryKind(_ it: Item) -> Tag.Kind {
+    private static func deliveryKind(_ it: Item) -> TagStyle {
         switch it.delivery?.state {
         case "undelivered": .warn
         case "delivered": .ok

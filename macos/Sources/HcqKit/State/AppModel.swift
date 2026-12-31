@@ -9,8 +9,8 @@ public final class AppModel {
     public static let lastOrgKey = "lastOrg"
     public static let queueGroupedKey = "queueGrouped"
 
-    /// 段階 2 で画面があるのはキューだけ。進行中・プラン・ボードは、段階 3、4 で足す。
-    public static let availableViews: [AppView] = [.queue]
+    /// 画面がある表示。ボードは、段階 4 で足す。
+    public static let availableViews: [AppView] = [.queue, .requests, .plans]
 
     public private(set) var view: AppView
     public private(set) var org: String?
@@ -21,12 +21,16 @@ public final class AppModel {
     /// 終了の途中。新しい読み直しと操作を受け付けない（設計 6.5）。
     public private(set) var stopped = false
     public let queue: QueueModel
+    public let requests: RequestsModel
+    public let plans: PlansModel
     public let toasts: ToastCenter
 
     private var generation = 0
     private let defaults: UserDefaults
     /// 前回の org。最初の一覧で org の一覧が分かるまで、使わずに持っておく。
     private var savedOrg: String?
+    /// org を all に戻したあとの、進行中とプランの読み直し。テストが待つために持つ。
+    private(set) var fallbackTask: Task<Void, Never>?
 
     public init(defaults: UserDefaults = .standard, toasts: ToastCenter) {
         self.defaults = defaults
@@ -34,25 +38,39 @@ public final class AppModel {
         let savedView = defaults.string(forKey: Self.lastViewKey).flatMap(AppView.init(rawValue:))
         view = savedView.flatMap { Self.availableViews.contains($0) ? $0 : nil } ?? .queue
         savedOrg = defaults.string(forKey: Self.lastOrgKey).flatMap { $0.isEmpty ? nil : $0 }
-        queue = QueueModel(toasts: toasts, currentScope: { LoadGate.Scope(generation: -1, org: nil, view: .queue, showAll: false) })
+        // 持ち主が無いときは、どの要求とも合わない範囲を返し、結果を捨てさせる
+        let nowhere = LoadGate.Scope(generation: -1, org: nil, view: .queue, showAll: false)
+        queue = QueueModel(toasts: toasts, currentScope: { nowhere })
+        requests = RequestsModel(toasts: toasts, currentScope: { nowhere })
+        plans = PlansModel(toasts: toasts, currentScope: { nowhere })
         // org 別が既定（app.js:180）
         queue.grouped = defaults.object(forKey: Self.queueGroupedKey) as? Bool ?? true
-        queue.currentScope = { [weak self] in
-            // 持ち主が無いときは、どの要求とも合わない範囲を返し、結果を捨てさせる
-            self?.scope ?? LoadGate.Scope(generation: -1, org: nil, view: .queue, showAll: false)
-        }
+        queue.currentScope = { [weak self] in self?.scope ?? nowhere }
+        requests.currentScope = { [weak self] in self.map { $0.scope(showAll: $0.requests.showAll) } ?? nowhere }
+        plans.currentScope = { [weak self] in self.map { $0.scope(showAll: $0.plans.showAll) } ?? nowhere }
         // 呼ばれたその場で org を変える。loadList は、戻った直後の範囲で読み直すかを決めるため
-        queue.onOrgFallback = { [weak self] in self?.org = nil }
-        queue.onForbidden = { [weak self] in self?.forbidden = true }
+        queue.onOrgFallback = { [weak self] in
+            guard let self else { return }
+            org = nil
+            // 進行中とプランも読み直す。次の回を待つと、無くなった org の中身が残る
+            fallbackTask = Task { await self.load([.requests, .plans]) }
+        }
+        let onForbidden: @MainActor () -> Void = { [weak self] in self?.forbidden = true }
+        queue.onForbidden = onForbidden
+        requests.onForbidden = onForbidden
+        plans.onForbidden = onForbidden
     }
 
     public convenience init(defaults: UserDefaults = .standard) {
         self.init(defaults: defaults, toasts: ToastCenter())
     }
 
-    /// 今の範囲。読み直しの結果は、要求を出したときとこれが同じときだけ使う（設計 8.4）。
-    public var scope: LoadGate.Scope {
-        LoadGate.Scope(generation: generation, org: org, view: view, showAll: queue.showAll)
+    /// キューの今の範囲。読み直しの結果は、要求を出したときとこれが同じときだけ使う（設計 8.4）。
+    public var scope: LoadGate.Scope { scope(showAll: queue.showAll) }
+
+    /// 「…も表示」は表示ごとに持つので、範囲も表示ごとに作る。
+    private func scope(showAll: Bool) -> LoadGate.Scope {
+        LoadGate.Scope(generation: generation, org: org, view: view, showAll: showAll)
     }
 
     // MARK: つながり
@@ -62,9 +80,11 @@ public final class AppModel {
         self.generation = generation
         forbidden = false
         queue.api = api
+        requests.api = api
+        plans.api = api
         // 切れたあとに届いた詳細は、前のプロセスで読んだもの。generation が変わる前に届くので、LoadGate では捨てられない。
         // 新しいプロセスで読み直すまで、項目への操作を受け付けないため、ここでも捨てる（設計 6.6）
-        queue.forgetDetail()
+        forgetLoaded()
         // 隠れているあいだは読まない。見えたときに becameVisible が読む
         guard visible, !stopped else { return }
         await loadAll()
@@ -74,7 +94,15 @@ public final class AppModel {
     /// 前のプロセスで読んだ詳細も捨てる。つながり直して読み直すまで、項目への操作を受け付けないため（設計 6.6）。
     public func disconnected() {
         queue.api = nil
+        requests.api = nil
+        plans.api = nil
+        forgetLoaded()
+    }
+
+    private func forgetLoaded() {
         queue.forgetDetail()
+        requests.forget()
+        plans.forget()
     }
 
     /// 前回の org を、サーバーが返した org の一覧に当てる。無ければ all。綴りだけ違うなら、一覧の綴りにする。
@@ -90,9 +118,7 @@ public final class AppModel {
     /// 1 秒ごとに呼ぶ。見えていないとき、つながっていないときは読まない（設計 8.7）。
     public func tick(second: Int) async {
         guard visible, queue.api != nil else { return }
-        let due = PollPlan.due(at: second, view: view)
-        if due.contains(.items) { await loadList() }
-        // 段階 3、4 で、requests・plans・board を足す
+        await load(PollPlan.due(at: second, view: view))
     }
 
     /// ウィンドウが見えるようになった。次の回を待たずに読む。⌘+Tab で戻ったときに古い中身を出さないため（設計 8.7）。
@@ -104,8 +130,24 @@ public final class AppModel {
 
     /// 起動したとき、つながり直したとき、org を変えたときは、全部を読む（app.js:95-105、設計 8.7）。
     private func loadAll() async {
-        await loadList()
-        // 段階 3、4 で、requests・plans・board を足す
+        if savedOrg != nil {
+            // 前回の org に戻すかは、キューの一覧を読むと決まる。進行中は hc か rex を呼ぶので、決まる前には読まない。
+            // 戻したときは、loadList が全部を読んでいる
+            await loadList()
+            if org == nil { await load([.requests, .plans]) }
+        } else {
+            await load([.items, .requests, .plans])
+        }
+    }
+
+    /// 同時に読む。進行中は hc か rex を呼ぶので遅く、順に読むと、キューの表示が待たされるため。
+    /// 終了の途中は読まない（設計 6.5）。ボードは、段階 4 で足す。
+    private func load(_ kinds: Set<LoadGate.ResourceKind>) async {
+        guard !stopped else { return }
+        async let items: Void = kinds.contains(.items) ? loadList() : ()
+        async let requests: Void = kinds.contains(.requests) ? self.requests.load(scope: self.requests.currentScope()) : ()
+        async let plans: Void = kinds.contains(.plans) ? self.plans.load(scope: self.plans.currentScope()) : ()
+        _ = await (items, requests, plans)
     }
 
     /// 終了の途中は読まない（設計 6.5）。
@@ -125,7 +167,7 @@ public final class AppModel {
 
     /// 送っている途中の POST の応答を待つ。切ると、hc の配達も止まるため（設計 6.5）。
     public func waitForPosts() async {
-        while !queue.busy.isEmpty {
+        while !queue.busy.isEmpty || !requests.busy.isEmpty {
             try? await Task.sleep(for: .milliseconds(50))
         }
     }
@@ -153,7 +195,11 @@ public final class AppModel {
         view = next
         queue.comment.leave() // app.js:553
         defaults.set(next.rawValue, forKey: Self.lastViewKey)
-        if next == .queue { await loadList() }
+        if next == .queue {
+            // 前に出していた詳細は古い。読み直すまで、項目への操作を受け付けない（app.js:560）
+            queue.forgetDetail()
+            await loadList()
+        }
     }
 
     /// 表示を順に切り替える（app.js:565-568）。
@@ -163,11 +209,26 @@ public final class AppModel {
         await setView(views[((i + delta) % views.count + views.count) % views.count])
     }
 
-    /// 「回答済み・後回しも表示」を切り替える（app.js:612-618）。
+    /// 出している表示の「…も表示」を切り替える（app.js:612-618）。
     public func toggleShowAll() async {
-        guard view == .queue else { return }
-        queue.showAll.toggle()
-        await loadList()
+        switch view {
+        case .queue:
+            queue.showAll.toggle()
+            await loadList()
+        case .requests:
+            requests.showAll.toggle()
+            await load([.requests])
+        case .plans:
+            plans.showAll.toggle()
+            await load([.plans])
+        case .board: break
+        }
+    }
+
+    /// 紐づいた項目を、キューの表示で開く（app.js:834-841）。
+    public func openItem(_ it: Item) async {
+        queue.prepareToOpen(it)
+        await setView(.queue)
     }
 
     /// 一覧の並べ方（org 別 / 優先度順。app.js:191-199）。
@@ -176,12 +237,13 @@ public final class AppModel {
         defaults.set(grouped, forKey: Self.queueGroupedKey)
     }
 
-    /// 次 / 前の項目を選ぶ（app.js:398-406）。
+    /// 出している表示の一覧で、次 / 前を選ぶ（app.js:398-406）。
     public func move(_ delta: Int) {
-        let items = queue.items
-        guard !items.isEmpty else { return }
-        let i = items.firstIndex { $0.key == queue.selection } ?? -1
-        let n = min(items.count - 1, max(0, i + delta))
-        queue.select(items[n].key)
+        switch view {
+        case .queue: queue.select(selectionAfterMove(queue.selection, order: queue.items.map(\.key), delta: delta))
+        case .requests: requests.move(delta)
+        case .plans: plans.move(delta)
+        case .board: break
+        }
     }
 }

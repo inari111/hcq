@@ -107,6 +107,41 @@ import Testing
         #expect(keyAction("j", ctx(view: .requests)) == .move(1))
     }
 
+    @Test func requestKeys() {
+        func c(_ r: RequestView?, isRepeat: Bool = false, modal: Bool = false) -> KeyContext {
+            KeyContext(view: .requests, isRepeat: isRepeat, modalOpen: modal, detail: makeDetail(primaryAction: "approve"),
+                       detailMatchesSelection: true, request: r)
+        }
+        let working = makeRequestView()
+        #expect(keyAction("x", c(working)) == .closeRequest)
+        #expect(keyAction("d", c(working)) == nil)
+        // 生きている子が無くても受ける。無いことをトーストで知らせるため（app.js:872）
+        #expect(keyAction("y", c(working)) == .copyAttach)
+        #expect(keyAction("a", c(working)) == nil)
+        for state in ["done", "dropped"] {
+            #expect(keyAction("x", c(makeRequestView(state: state))) == nil)
+        }
+        let undelivered = makeRequestView(state: "done", extra: ["delivery": requestDelivery("undelivered")])
+        #expect(keyAction("d", c(undelivered)) == .redeliverRequest)
+        for k in ["x", "d", "y"] { #expect(keyAction(k, c(nil)) == nil) }
+        // 押しっぱなしの 2 回目は、送らずに消費する。確認のダイアログの裏では効かせない
+        #expect(keyAction("x", c(working, isRepeat: true)) == nil)
+        #expect(swallowsRepeat("x", c(working, isRepeat: true)))
+        #expect(keyAction("d", c(undelivered, isRepeat: true)) == nil)
+        #expect(swallowsRepeat("d", c(undelivered, isRepeat: true)))
+        #expect(keyAction("x", c(working, modal: true)) == nil)
+    }
+
+    @Test func planKeys() {
+        let c = KeyContext(view: .plans, request: makeRequestView(), plan: makePlan())
+        #expect(keyAction("y", c) == .copyPlanPath)
+        #expect(keyAction("x", c) == nil)
+        #expect(keyAction("y", KeyContext(view: .plans)) == nil)
+        // 依頼とプランのキーは、ほかの表示では効かない
+        #expect(keyAction("x", KeyContext(view: .queue, request: makeRequestView())) == nil)
+        #expect(keyAction("y", KeyContext(view: .board, plan: makePlan())) == nil)
+    }
+
     @Test func repeatOnlyMoves() {
         for k in ["a", "r", "s", "b", "d", "c", "m", "y", "o", "1"] {
             #expect(keyAction(k, ctx(isRepeat: true)) == nil)
@@ -136,6 +171,25 @@ import Testing
         #expect(keyAction("j", ctx(isRepeat: true)) == .move(1))
         #expect(!swallowsRepeat("j", ctx(isRepeat: true)))
         #expect(!swallowsRepeat("k", ctx(isRepeat: true)))
+    }
+
+    // x や ? で確認やシートを出したあとも押し続けたときの続きは、ビープを鳴らさないように消費する
+    @Test func heldKeySwallowedInModal() {
+        let x: UInt16 = 7, ret: UInt16 = 36, esc: UInt16 = 53
+        var held = HeldKey()
+        #expect(!held.swallows(x, isRepeat: true, modalOpen: true)) // まだ何も押していない
+        held.pressed(x, handled: true)
+        #expect(held.swallows(x, isRepeat: true, modalOpen: true))
+        #expect(!held.swallows(x, isRepeat: true, modalOpen: false)) // メインのウィンドウでは swallowsRepeat が決める
+        #expect(!held.swallows(x, isRepeat: false, modalOpen: true)) // 押し直し
+
+        // 確認の Return と Esc は、押したときも、押し続けたときも渡す
+        for key in [ret, esc] {
+            #expect(!held.swallows(key, isRepeat: false, modalOpen: true))
+            held.pressed(key, handled: false)
+            #expect(!held.swallows(key, isRepeat: true, modalOpen: true))
+        }
+        #expect(!held.swallows(x, isRepeat: true, modalOpen: true)) // 別のキーを押したら、前のキーは忘れる
     }
 
     // 1 回目でも処理しないキーと、入力の側に渡すときのキーは、押しっぱなしでも流す

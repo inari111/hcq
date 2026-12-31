@@ -3,18 +3,23 @@ import AVKit
 import HcqKit
 import Observation
 
-/// メインのウィンドウの 1 文字のキーを、キューへの操作に変える（設計 8.5）。
+/// メインのウィンドウの 1 文字のキーを、出している表示への操作に変える（設計 8.5）。
 /// キー、「AI に返す」ボタン、コメント欄の Esc と ⌘/Ctrl+Return は、どれもここを通す。同じ確かめを受けさせるため。
 @MainActor @Observable
 final class KeyRouter {
     /// キー一覧のシートを出しているか
     var showingHelp = false
+    /// 依頼を閉じる確認を出しているか
+    var confirmingClose = false
+    /// 確認を開いたときの依頼。閉じたあとも残し、ダイアログが消えるあいだの文を保つ
+    private(set) var closing: RequestView?
 
     /// キーを受けるメインのウィンドウ。閉じて開き直したときに、監視を付け直すのに使う
     @ObservationIgnored private(set) weak var window: NSWindow?
     @ObservationIgnored private var monitor: Any?
     @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private var env: AppEnvironment?
+    @ObservationIgnored private var held = HeldKey()
     /// 今出しているコメント欄と、その欄がどの項目のものか。項目が変わると、新しい欄に入れ替わる
     @ObservationIgnored private(set) weak var commentView: NSTextView?
     @ObservationIgnored private var commentKey: ItemKey?
@@ -25,7 +30,7 @@ final class KeyRouter {
         guard monitor == nil else { return }
         // onKeyPress ではなくイベントの監視で受ける。SwiftUI は Tab をフォーカスの移動に取りやすいため（設計 8.5）
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            let consumed = MainActor.assumeIsolated { self?.handle(event) ?? false }
+            let consumed = MainActor.assumeIsolated { self?.keyDown(event) ?? false }
             return consumed ? nil : event
         }
         // クリックは消費しない。押したボタンや行は、そのまま動く
@@ -43,6 +48,18 @@ final class KeyRouter {
     }
 
     // MARK: キー
+
+    private func keyDown(_ event: NSEvent) -> Bool {
+        if held.swallows(event.keyCode, isRepeat: event.isARepeat, modalOpen: event.window !== window || modalOpen) { return true }
+        let consumed = handle(event)
+        if !event.isARepeat { held.pressed(event.keyCode, handled: consumed) }
+        return consumed
+    }
+
+    /// 確認かシートを出しているか。状態を変えてから画面に出るまでに間があるので、状態も見る。
+    private var modalOpen: Bool {
+        confirmingClose || showingHelp || window?.attachedSheet != nil || NSApp.modalWindow != nil
+    }
 
     /// 処理したら true。true のときだけイベントを消費し、それ以外はそのまま流す（設計 8.5）。
     private func handle(_ event: NSEvent) -> Bool {
@@ -64,9 +81,11 @@ final class KeyRouter {
             modifiers: Self.modifiers(event.modifierFlags),
             // 押しっぱなしは 1 回として扱う。回答や切り替えが続けて起きないようにする（設計 7.1）
             isRepeat: event.isARepeat,
-            modalOpen: window.attachedSheet != nil || NSApp.modalWindow != nil,
+            modalOpen: modalOpen,
             detail: queue.detail,
-            detailMatchesSelection: queue.detailMatchesSelection)
+            detailMatchesSelection: queue.detailMatchesSelection,
+            request: env.app.requests.selected,
+            plan: env.app.plans.selected)
         // 押しっぱなしの 2 回目からは、1 回目なら処理するキーを、何もせずに消費する
         guard let action = keyAction(key, ctx) else { return swallowsRepeat(key, ctx) }
         perform(action)
@@ -134,6 +153,36 @@ final class KeyRouter {
         case .redeliver: if let shown { act(shown) { await $0.redeliver() } }
         case .copy: copy()
         case .openEvidence: if let shown { openEvidence(shown) }
+        case .closeRequest: if let r = app.requests.selected { askToClose(r) }
+        case .redeliverRequest:
+            // 対象は、押したときに出ていた依頼。Task が動くまでに選び直しても変えない（設計 8.4）
+            if let r = app.requests.selected { sendRequest { await $0.redeliver(r) } }
+        case .copyAttach:
+            guard let r = app.requests.selected else { return }
+            let text = RequestLabels.attachCommand(r)
+            app.requests.copyFinished(text: text, error: text.flatMap(Self.writeToPasteboard))
+        case .copyPlanPath:
+            guard let p = app.plans.selected else { return }
+            app.plans.copyFinished(error: Self.writeToPasteboard(p.path))
+        }
+    }
+
+    // MARK: 依頼
+
+    /// 閉じる前に確かめる。画面からは開き直せないため（app.js:843-846）。
+    func askToClose(_ r: RequestView) {
+        guard !confirmingClose else { return }
+        closing = r
+        confirmingClose = true
+    }
+
+    func closeConfirmed(_ r: RequestView) { sendRequest { await $0.close(r) } }
+
+    private func sendRequest(_ op: @escaping @MainActor (RequestsModel) async -> Void) {
+        guard let app = env?.app else { return }
+        Task {
+            guard !app.stopped else { return }
+            await op(app.requests)
         }
     }
 
@@ -186,9 +235,14 @@ final class KeyRouter {
 
     private func copy() {
         guard let queue = env?.app.queue, let text = queue.copyText() else { return }
+        queue.copyFinished(error: Self.writeToPasteboard(text))
+    }
+
+    /// クリップボードに書く。書けなければ、その理由を返す。
+    private static func writeToPasteboard(_ text: String) -> String? {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        queue.copyFinished(error: pasteboard.setString(text, forType: .string) ? nil : "クリップボードに書けない")
+        return pasteboard.setString(text, forType: .string) ? nil : "クリップボードに書けない"
     }
 
     /// 最初の証跡を、既定のブラウザで開く（app.js:539、設計 8.6）。

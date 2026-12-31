@@ -11,16 +11,12 @@ public enum ItemLabels {
         return nil
     }
 
-    /// 詳細に出す届けの行（app.js:172-177）。時刻は ja-JP の `toLocaleTimeString` に合わせて H:mm:ss。
+    /// 詳細に出す届けの行（app.js:172-177）。
     public static func deliveryNote(_ it: Item, timeZone: TimeZone = .current) -> String? {
         guard let d = it.delivery else { return nil }
         if d.state == "undelivered" { return "届いていない: \(d.error)（d で送り直す）" }
         if it.notice == "unread" {
-            let f = DateFormatter()
-            f.locale = Locale(identifier: "ja_JP")
-            f.timeZone = timeZone
-            f.dateFormat = "H:mm:ss"
-            return "司令塔に知らせたが、まだ読まれていない（知らせ \(d.attempts) 回 · 最後は \(f.string(from: d.at))）"
+            return "司令塔に知らせたが、まだ読まれていない（知らせ \(d.attempts) 回 · 最後は \(JaDate.time(d.at, timeZone: timeZone))）"
         }
         if it.notice == "queued" { return "司令塔には、待ち受け（hcq wait）がこれから知らせる" }
         return nil

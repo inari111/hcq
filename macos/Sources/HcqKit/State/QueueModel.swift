@@ -133,6 +133,15 @@ public final class QueueModel {
         setDetail(nil)
     }
 
+    /// ほかの表示から項目を開く前に呼ぶ（app.js:834-841）。詳細は、キューの表示に移ったときの読み直しで読む。
+    /// open でない項目は、「回答済み・後回しも表示」を入れないと一覧に出ない。
+    func prepareToOpen(_ it: Item) {
+        if it.status != "open" { showAll = true }
+        selection = it.key
+        comment.leave()
+        setDetail(nil)
+    }
+
     private func setDetail(_ d: ItemDetail?) {
         detail = d
         detailAssignments += 1
