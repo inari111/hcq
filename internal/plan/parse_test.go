@@ -109,6 +109,31 @@ func TestParseSkipsCodeBlocks(t *testing.T) {
 	}
 }
 
+func TestParseInlineCodeIsNotFence(t *testing.T) {
+	const todo = "\n\n## TODO\n\n- [ ] 本物\n"
+	cases := []struct {
+		name string
+		md   string
+		want bool // 後ろの TODO 節を読むか
+	}{
+		{"行頭のインラインコードは始まりではない", "``` a ``` の説明" + todo, true},
+		{"後ろの ` が 1 つでも始まりではない", "```a`b" + todo, true},
+		{"字下げした行頭のインラインコードも始まりではない", "  ```` ``` ```` の説明" + todo, true},
+		{"言語名つきのフェンスは始まり", "```go" + todo, false},
+		{"~ のフェンスは後ろに ` があっても始まり", "~~~ a ``` b" + todo, false},
+		{"~ のフェンスは後ろに ~ があっても始まり", "~~~ a ~~~" + todo, false},
+		{"コードブロックの中のインラインコードでは閉じない", "```\n``` a ```" + todo, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := Parse([]byte(c.md))
+			if d.HasTODO != c.want || (len(d.Todos) == 1) != c.want {
+				t.Errorf("%q: doc = %+v, want TODO = %v", c.md, d, c.want)
+			}
+		})
+	}
+}
+
 func TestParseTooManyAndFinished(t *testing.T) {
 	var b strings.Builder
 	b.WriteString("## TODO\n")

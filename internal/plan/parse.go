@@ -82,7 +82,8 @@ func Parse(b []byte) Doc {
 	return d
 }
 
-// fenceOf は行がフェンスなら、その記号の並び（``` や ~~~~）を返す。字下げは 3 桁まで
+// fenceOf は行がフェンスなら、その記号の並び（``` や ~~~~）を返す。字下げは 3 桁まで。
+// ` の並びの後ろに ` がもう 1 つでもある行は、CommonMark と同じくインラインコードとみなす
 func fenceOf(line string) string {
 	t := strings.TrimLeft(line, " ")
 	if len(line)-len(t) > 3 || len(t) < 3 {
@@ -97,6 +98,10 @@ func fenceOf(line string) string {
 		n++
 	}
 	if n < 3 {
+		return ""
+	}
+	// 「``` a ``` の説明」のような行をフェンスと読むと、後ろの TODO 節がコードブロックの中とみなされる
+	if c == '`' && strings.Contains(t[n:], "`") {
 		return ""
 	}
 	return t[:n]
