@@ -51,9 +51,10 @@ private struct Harness {
         await model.setView(.board)
     }
 
+    /// 詳細を先に待つ。詳細が 404 だと、その中でボードの読み直しが新しく始まるため
     func settle() async {
-        await model.boardTask?.value
         await model.queue.detailTask?.value
+        await model.boardTask?.value
     }
 
     func cleanUp() {
