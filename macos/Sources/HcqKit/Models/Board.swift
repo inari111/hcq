@@ -46,7 +46,7 @@ public struct BoardCard: Decodable, Equatable, Sendable {
     public let org: String
     public let id: String
     public let title: String
-    /// 列の名前のまま持つ。列の enum への変換は画面側でする。
+    /// 列の名前のまま持つ。知らない列が 1 つ来ただけで、ボードの全部を読めなくしないため。
     public let column: String
     public let folded: Bool
     public let reason: String
@@ -59,6 +59,8 @@ public struct BoardCard: Decodable, Equatable, Sendable {
     public let waiting: [WaitingItem]
     public let children: [BoardChild]
     public let request: RequestView?
+    /// 画面で見分ける名前。並びの番号が要るので、BoardResponse を読むときに付ける。
+    public internal(set) var key = ""
 
     enum CodingKeys: String, CodingKey {
         case kind, org, id, title, column, folded, reason, action

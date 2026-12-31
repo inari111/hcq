@@ -21,6 +21,7 @@ final class StubAPI: HcqAPI, @unchecked Sendable {
     var closeHandler: @Sendable (String, String) async -> Result<Request, APIError> = { _, _ in .failure(.transport("未設定")) }
     var redeliverRequestHandler: @Sendable (String, String) async -> Result<Request, APIError> = { _, _ in .failure(.transport("未設定")) }
     var plansHandler: @Sendable (String?, Bool) async -> Result<PlansResponse, APIError> = { _, _ in .failure(.transport("未設定")) }
+    var boardHandler: @Sendable (String?) async -> Result<BoardResponse, APIError> = { _ in .failure(.transport("未設定")) }
 
     private func record(_ s: String) { lock.withLock { _calls.append(s) } }
     private func unwrap<T>(_ r: Result<T, APIError>) throws(APIError) -> T {
@@ -60,7 +61,9 @@ final class StubAPI: HcqAPI, @unchecked Sendable {
     func plans(org: String?, all: Bool) async throws(APIError) -> PlansResponse {
         record("plans"); return try unwrap(await plansHandler(org, all))
     }
-    func board(org: String?) async throws(APIError) -> BoardResponse { throw .transport("未使用") }
+    func board(org: String?) async throws(APIError) -> BoardResponse {
+        record("board"); return try unwrap(await boardHandler(org))
+    }
     func evidenceURL(_ key: ItemKey, name: String) -> URL { URL(string: "http://127.0.0.1:1/\(key.org)/\(key.id)/\(name)")! }
 }
 

@@ -32,6 +32,41 @@ struct Tint: ShapeStyle {
     }
 }
 
+/// ボードの色。
+extension Tint {
+    /// 列の色（app.css の .col の --tone）。
+    static func column(_ col: BoardColumnID) -> Tint {
+        switch col {
+        case .yourTurn: accent
+        case .check: ngText
+        case .working: Tint(light: 0x6185df, dark: 0x6185df)
+        case .done: muted
+        }
+    }
+
+    /// org の印の色（app.css の .card .org b と .color-1〜4）。番号は BoardNav.orgColorIndex。
+    static func org(_ index: Int) -> (background: Tint, text: Tint) {
+        switch index {
+        case 1: (Tint(light: 0xfce4d2, dark: 0xfce4d2), Tint(light: 0x984321, dark: 0x984321))
+        case 2: (Tint(light: 0xe2e9ff, dark: 0xe2e9ff), Tint(light: 0x354ba3, dark: 0x354ba3))
+        case 3: (Tint(light: 0xeae1ff, dark: 0xeae1ff), Tint(light: 0x6844a2, dark: 0x6844a2))
+        case 4: (Tint(light: 0xffe1eb, dark: 0xffe1eb), Tint(light: 0x973364, dark: 0x973364))
+        default: (accentSoft, accent)
+        }
+    }
+
+    /// 子の状態の丸の色（app.css の .kid.s-*）。
+    static func childStatus(_ status: String) -> Tint {
+        switch status {
+        case "working": okText
+        case "done", "idle": priority("P2")
+        case "blocked": priority("P1")
+        case "error": ngText
+        default: muted
+        }
+    }
+}
+
 extension Color {
     init(hex: UInt32) {
         self.init(.sRGB,

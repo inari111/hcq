@@ -57,7 +57,7 @@ public struct BoardResponse: Decodable, Equatable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        cards = try c.value(.cards, default: [])
+        cards = BoardNav.keyed(try c.value(.cards, default: []))
         hiddenDone = try c.decode(Int.self, forKey: .hiddenDone)
         childErrors = try c.value(.childErrors, default: [:])
     }

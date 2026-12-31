@@ -19,11 +19,15 @@ struct MainWindow: View {
             if env.api != nil {
                 Toolbar()
                 WaitStoppedBanner(orgs: app.queue.waitStopped)
-                HSplitView {
-                    list(app)
-                        .frame(minWidth: 260, idealWidth: 360, maxWidth: 560)
-                    detail(app)
-                        .frame(minWidth: 380, maxWidth: .infinity)
+                if app.view == .board {
+                    BoardView()
+                } else {
+                    HSplitView {
+                        list(app)
+                            .frame(minWidth: 260, idealWidth: 360, maxWidth: 560)
+                        detail(app)
+                            .frame(minWidth: 380, maxWidth: .infinity)
+                    }
                 }
             } else {
                 Text(verbatim: statusText)
@@ -61,16 +65,17 @@ struct MainWindow: View {
     @ViewBuilder
     private func list(_ app: AppModel) -> some View {
         switch app.view {
-        case .queue, .board: QueueListView()
+        case .queue: QueueListView()
         case .requests: RequestListView()
         case .plans: PlanListView()
+        case .board: EmptyView() // BoardView が、一覧と詳細をまとめて出す
         }
     }
 
     @ViewBuilder
     private func detail(_ app: AppModel) -> some View {
         switch app.view {
-        case .queue, .board:
+        case .queue:
             ItemDetailView()
         case .requests:
             if let r = app.requests.selected {
@@ -89,6 +94,7 @@ struct MainWindow: View {
             } else {
                 placeholder(app.plans.plans.isEmpty ? "" : "プランを選んでください")
             }
+        case .board: EmptyView()
         }
     }
 

@@ -79,15 +79,19 @@ private struct Harness {
             progress.value.append("plans \(org ?? "all")")
             return .success(makePlansResponse([makePlanJSON()]))
         }
+        h.stub.boardHandler = { org in
+            progress.value.append("board \(org ?? "all")")
+            return .success(makeBoardResponse([makeCardJSON("r1", org: "acme")]))
+        }
         await h.model.setOrg("acme")
         #expect(h.model.org == "acme")
         #expect(asked.value == ["acme"])
-        #expect(progress.value.sorted() == ["plans acme", "requests acme"])
+        #expect(progress.value.sorted() == ["board acme", "plans acme", "requests acme"])
+        #expect(h.model.board.cards.count == 1)
         #expect(h.model.requests.list.count == 1)
         #expect(h.model.plans.plans.count == 1)
         #expect(h.model.queue.items.map(\.id) == ["a1"])
         #expect(h.defaults.string(forKey: "lastOrg") == "acme")
-        // 段階 4 で、board も読むことを確かめる
     }
 
     @Test func savedOrgMissingFallsBackToAll() async {
@@ -115,6 +119,14 @@ private struct Harness {
         // 進行中は hc か rex を呼ぶので、org が決まるまで読まない
         #expect(wired.stub.count("requests") == 1)
         #expect(wired.stub.count("plans") == 1)
+        #expect(wired.stub.count("board") == 1)
+
+        // 前回の org が無ければ、all のまま、ほかの 3 つも読む
+        let gone = Harness(saved: ["lastOrg": "gone"])
+        defer { gone.cleanUp() }
+        await gone.model.connected(gone.stub, generation: 1)
+        #expect(gone.model.org == nil)
+        for route in ["requests", "plans", "board"] { #expect(gone.stub.count(route) == 1) }
 
         // 最初の一覧を読めなかったときは、org の一覧が分からないので戻さない。次に読めた回で戻す
         let retried = Harness(saved: ["lastOrg": "acme"])
@@ -337,6 +349,7 @@ private struct Harness {
         }
         await h.model.setOrg("gone")
         await h.model.fallbackTask?.value
+        #expect(h.stub.count("board") == 3) // つないだとき、gone、all
         // 進行中とプランも、戻した範囲で読み直す。次の回を待つと、無くなった org の中身が残る
         #expect(progress.value == ["gone", nil])
         #expect(h.model.requests.list.count == 1)
@@ -518,20 +531,21 @@ private struct Harness {
         #expect(h.model.plans.selected?.path == "/b")
     }
 
-    // 前に開いていた表示に戻す。まだ画面が無い board では、何も出ない画面にせず、キューを出す
-    @Test(arguments: [("requests", AppView.requests), ("plans", .plans), ("board", .queue)])
+    // 前に開いていた表示に戻す。知らない名前なら、キューを出す
+    @Test(arguments: [("requests", AppView.requests), ("plans", .plans), ("board", .board), ("gone", .queue)])
     func savedViewIsRestored(saved: String, view: AppView) {
         let h = Harness(saved: ["lastView": saved])
         defer { h.cleanUp() }
         #expect(h.model.view == view)
     }
 
-    // 進行中とプランの 403 でも、hcq serve を起動し直す案内を出す（設計 7.2 節）
-    @Test(arguments: ["requests", "plans"])
+    // 進行中とプランとボードの 403 でも、hcq serve を起動し直す案内を出す（設計 7.2 節）
+    @Test(arguments: ["requests", "plans", "board"])
     func forbiddenFromProgress(route: String) async {
         let h = Harness()
         defer { h.cleanUp() }
         if route == "requests" { h.stub.requestsHandler = { _, _ in .failure(.forbidden("")) } }
+        else if route == "board" { h.stub.boardHandler = { _ in .failure(.forbidden("")) } }
         else { h.stub.plansHandler = { _, _ in .failure(.forbidden("")) } }
         await h.model.connected(h.stub, generation: 1)
         #expect(h.model.forbidden)

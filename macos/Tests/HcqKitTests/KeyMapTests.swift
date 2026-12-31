@@ -213,4 +213,57 @@ import Testing
         // 押しっぱなしでない 1 回目は、keyAction が処理する
         #expect(!swallowsRepeat("a", ctx()))
     }
+
+    // ボードのキー（app.js:1302-1320）。カードに効くキーは、詳細を開いているときだけ受ける
+    @Test func boardKeys() {
+        func c(open: Bool, card: Bool = true, item: ItemDetail? = nil, request: RequestView? = nil,
+               control: Bool = false, isRepeat: Bool = false, text: Bool = false, modal: Bool = false) -> KeyContext {
+            KeyContext(view: .board, textFocused: text, controlFocused: control, isRepeat: isRepeat, modalOpen: modal, detail: item,
+                       detailMatchesSelection: item != nil, request: request, boardCard: card, boardOpen: open)
+        }
+        let closed = c(open: false)
+        #expect(keyAction("h", closed) == .moveColumn(-1))
+        #expect(keyAction("l", closed) == .moveColumn(1))
+        #expect(keyAction("j", closed) == .move(1))
+        #expect(keyAction("Return", closed) == .boardEnter)
+        #expect(keyAction("Tab", closed) == .toggleAll)
+        #expect(keyAction("Escape", closed) == nil)
+        #expect(keyAction("Escape", c(open: true)) == .boardEscape)
+        #expect(keyAction("Return", c(open: false, card: false)) == nil)
+        #expect(keyAction("x", closed) == nil)
+
+        // 項目を開いていればキューと同じ、依頼を開いていれば進行中と同じ
+        let item = c(open: true, item: makeDetail(options: ["x"], primaryAction: "approve"))
+        #expect(keyAction("a", item) == .primary)
+        #expect(keyAction("1", item) == .choose(1))
+        #expect(keyAction("x", item) == nil)
+        let request = c(open: true, request: makeRequestView())
+        #expect(keyAction("x", request) == .closeRequest)
+        #expect(keyAction("y", request) == .copyAttach)
+        #expect(keyAction("a", request) == nil)
+
+        // ボタンの上の Enter はボタンに、文字の欄と確認のあいだは入力の側に渡す
+        #expect(keyAction("Return", c(open: true, control: true)) == nil)
+        for k in ["h", "Return", "Escape"] {
+            #expect(keyAction(k, c(open: true, text: true)) == nil)
+            #expect(keyAction(k, c(open: true, modal: true)) == nil)
+        }
+        // 移動だけ、押しっぱなしで続ける。Enter が続くと、依頼を開いたあと、そのまま項目まで開く
+        #expect(keyAction("l", c(open: true, isRepeat: true)) == .moveColumn(1))
+        #expect(keyAction("h", c(open: true, isRepeat: true)) == .moveColumn(-1))
+        for k in ["Return", "Escape"] {
+            #expect(keyAction(k, c(open: true, isRepeat: true)) == nil)
+            #expect(swallowsRepeat(k, c(open: true, isRepeat: true)))
+        }
+    }
+
+    @Test func boardKeysOnlyOnBoard() {
+        for view in [AppView.queue, .requests, .plans] {
+            for k in ["h", "l", "Return", "Escape"] {
+                for held in [false, true] {
+                    #expect(keyAction(k, KeyContext(view: view, isRepeat: held, boardCard: true, boardOpen: true)) == nil)
+                }
+            }
+        }
+    }
 }
