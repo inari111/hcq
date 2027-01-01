@@ -36,7 +36,8 @@ struct BoardColumnView: View {
         let shown = cards.filter { !$0.folded }
         let folded = cards.filter(\.folded)
         return VStack(alignment: .leading, spacing: 14) {
-            head(count: shown.count)
+            // あなたの番は、依頼の中の項目も 1 件ずつ数える。表示のボタンの件数とそろえる
+            head(count: column == .yourTurn ? BoardNav.yourTurnCount(board.cards) : shown.count)
             if column == .done, board.dragging != nil {
                 Text("ここに落とすと、依頼を閉じて司令塔に知らせる") // app.js:1187
                     .font(.callout)

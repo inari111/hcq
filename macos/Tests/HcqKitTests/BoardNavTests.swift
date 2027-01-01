@@ -157,4 +157,22 @@ import Testing
         ]).cards
         #expect(BoardNav.yourTurnCount(cards) == 1)
     }
+
+    // 依頼に紐づいた項目が増えても、カードは増えない。件数が変わらないと、新しく来たことに気づけない
+    @Test func boardCountsLinkedItems() {
+        func waiting(_ id: String, snoozed: Bool = false) -> [String: Any] {
+            ["id": id, "priority": "P2", "type": "decision", "title": "t-\(id)", "snoozed": snoozed]
+        }
+        func count(_ linked: [[String: Any]]) -> Int {
+            BoardNav.yourTurnCount(makeBoardResponse([
+                makeCardJSON("i1", kind: "item", column: "your-turn"),
+                makeCardJSON("r1", column: "your-turn", extra: ["waiting": linked]),
+                makeCardJSON("w1"),
+            ]).cards)
+        }
+        #expect(count([waiting("l1"), waiting("l2")]) == 3)
+        #expect(count([waiting("l1"), waiting("l2"), waiting("l3")]) == 4)
+        // 後回しにした項目は、依頼の中にあっても数えない
+        #expect(count([waiting("l1"), waiting("l2", snoozed: true)]) == 2)
+    }
 }
