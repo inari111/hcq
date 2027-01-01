@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/inari111/hcq/internal/hc"
+	"github.com/inari111/hcq/internal/plain"
 	"github.com/inari111/hcq/internal/queue"
 	"github.com/inari111/hcq/internal/request"
 )
@@ -24,7 +25,7 @@ const (
 // カードの種類
 const (
 	KindRequest = "request" // 依頼
-	KindItem    = "item"    // どの依頼にも紐づいていない、キューの項目
+	KindItem    = "item"    // キューの項目。依頼に紐づいていても、1 件に 1 枚
 	KindChild   = "child"   // どの依頼にも紐づいていない、動いている子
 	KindOrg     = "org"     // 待ち受け（hcq wait）が動いていない org
 )
@@ -85,22 +86,26 @@ type WaitingItem struct {
 
 // Card は、ボードのカード 1 枚
 type Card struct {
-	Kind        string        `json:"kind"`
-	Org         string        `json:"org"`
-	ID          string        `json:"id"` // 依頼と項目は id、子は名前、待ち受けが動いていない org のカードは org の名前
-	Title       string        `json:"title"`
-	Column      string        `json:"column"`
-	Folded      bool          `json:"folded,omitzero"`        // 後回しにしたもの。「あなたの番」の列の下に畳む
-	Reason      string        `json:"reason,omitempty"`       // その列に入れた理由か、今の様子（1 行）
-	Action      string        `json:"action,omitempty"`       // すること（要確認のカード）
-	ActionLabel string        `json:"action_label,omitempty"` // すること を画面に出す語
-	At          time.Time     `json:"at,omitzero"`            // カードに出す時刻
-	Priority    string        `json:"priority,omitempty"`     // 項目の優先度。依頼では、待っている項目のうち最も高いもの
-	Type        string        `json:"type,omitempty"`         // 項目の種類
-	Dropped     bool          `json:"dropped,omitzero"`       // 取り下げた依頼
-	Waiting     []WaitingItem `json:"waiting,omitempty"`      // 依頼の、あなたを待っている項目
-	Children    []Child       `json:"children,omitempty"`     // 依頼の子。子のカードでは、その子
-	Request     *RequestView  `json:"-"`                      // 依頼の記録。web は、プランの進み具合を足して request として出す
+	Kind         string        `json:"kind"`
+	Org          string        `json:"org"`
+	ID           string        `json:"id"` // 依頼と項目は id、子は名前、待ち受けが動いていない org のカードは org の名前
+	Title        string        `json:"title"`
+	Column       string        `json:"column"`
+	Folded       bool          `json:"folded,omitzero"`        // 後回しにしたもの。「あなたの番」の列の下に畳む
+	Reason       string        `json:"reason,omitempty"`       // その列に入れた理由か、今の様子（1 行）
+	Action       string        `json:"action,omitempty"`       // すること（要確認のカード）
+	ActionLabel  string        `json:"action_label,omitempty"` // すること を画面に出す語
+	At           time.Time     `json:"at,omitzero"`            // カードに出す時刻
+	Priority     string        `json:"priority,omitempty"`     // 項目の優先度。依頼では、待っている項目のうち最も高いもの
+	Type         string        `json:"type,omitempty"`         // 項目の種類
+	Dropped      bool          `json:"dropped,omitzero"`       // 取り下げた依頼
+	Waiting      []WaitingItem `json:"waiting,omitempty"`      // 依頼の、あなたを待っている項目
+	Children     []Child       `json:"children,omitempty"`     // 依頼の子。子のカードでは、その子
+	RequestID    string        `json:"request_id,omitempty"`   // 項目が紐づいている依頼
+	RequestTitle string        `json:"request_title,omitempty"`
+	Summary      string        `json:"summary,omitempty"` // 項目の要約。あなたの番だけ
+	Update       string        `json:"update,omitempty"`  // AI の返事で変わった所。返事が来て、あなたの番に戻った項目だけ
+	Request      *RequestView  `json:"-"`                 // 依頼の記録。web は、プランの進み具合を足して request として出す
 }
 
 // UnlinkedChild は、どの依頼にも紐づいていない子と、その org。
@@ -125,8 +130,33 @@ type KanbanInput struct {
 // Kanban は、ボードに出すもの
 type Kanban struct {
 	Cards       []Card            `json:"cards"`       // 列の順（あなたの番・要確認・作業中・完了）に並べてある
+	Crew        []CrewMember      `json:"crew"`        // 動いている子。止まっているもの、作業中、ほかの順
+	Progress    []Progress        `json:"progress"`    // 終わっていない依頼の進み具合
 	HiddenDone  int               `json:"hidden_done"` // 終わってから DoneWithin を過ぎたので出していない、依頼と項目の数
 	ChildErrors map[string]string `json:"child_errors,omitempty"`
+}
+
+// CrewMember は、動いている子 1 つ。Activity と StopReason は、子が自分で報告した記録だけから作る。
+// どこまで進んだかの記録は無いので、進み具合は出さない
+type CrewMember struct {
+	Org          string    `json:"org"`
+	Name         string    `json:"name"`
+	Status       string    `json:"status,omitempty"`      // Child.Status と同じ
+	Activity     string    `json:"activity,omitempty"`    // いましていること。止まっているときは、聞いていること
+	StopReason   string    `json:"stop_reason,omitempty"` // 止まった理由
+	RequestID    string    `json:"request_id,omitempty"`  // 紐づいている依頼。無ければ空
+	RequestTitle string    `json:"request_title,omitempty"`
+	StatusAt     time.Time `json:"status_at,omitzero"`
+}
+
+// Progress は、終わっていない依頼 1 つの進み具合。プランの分は、プランを読む web が足す
+type Progress struct {
+	Org      string `json:"org"`
+	ID       string `json:"id"`
+	Title    string `json:"title"`
+	Answered int    `json:"answered"` // 紐づいた項目のうち、回答したもの
+	Items    int    `json:"items"`    // 紐づいた項目の全部
+	Plan     string `json:"-"`        // プランのパス
 }
 
 type itemKey struct{ org, id string }
@@ -134,32 +164,41 @@ type itemKey struct{ org, id string }
 // BuildKanban は、カードの列を design.md の「列を決める決まり」の表のとおりに決める。
 // 依頼・項目・子の表は、それぞれ上から順に当て、最初に当たった列に入れる
 func BuildKanban(in KanbanInput) Kanban {
-	k := Kanban{Cards: []Card{}, ChildErrors: in.ChildErrors}
-	// 紐づけは、閉じた依頼と出さない依頼も含めて見る。含めないと、古い依頼の済んだ項目が 1 枚ずつ完了の列に出てくる
-	linkedActive, linkedClosed := map[itemKey]bool{}, map[itemKey]bool{}
+	k := Kanban{Cards: []Card{}, Crew: crewOf(in), Progress: []Progress{}, ChildErrors: in.ChildErrors}
+	// 紐づけは、閉じた依頼と出さない依頼も含めて見る。含めないと、古い依頼の済んだ項目が 1 枚ずつ完了の列に出てくる。
+	// 2 つの依頼に紐づいた項目は、終わっていない依頼のものとして扱う
+	linked := map[itemKey]RequestView{}
 	for _, v := range in.Requests {
 		for _, id := range v.Request.Items {
-			if v.Active() {
-				linkedActive[itemKey{v.Org, id}] = true
-			} else {
-				linkedClosed[itemKey{v.Org, id}] = true
+			key := itemKey{v.Org, id}
+			if old, ok := linked[key]; !ok || !old.Active() && v.Active() {
+				linked[key] = v
 			}
 		}
 	}
 	for _, v := range in.Requests {
-		if c, ok := requestCard(v, in); ok {
+		if v.Active() {
+			k.Progress = append(k.Progress, Progress{Org: v.Org, ID: v.ID, Title: v.Title,
+				Answered: len(v.Items) - Unanswered(v.Items), Items: len(v.Items), Plan: v.Plan})
+			if c, ok := activeRequestCard(v, in); ok {
+				k.Cards = append(k.Cards, c)
+			}
+		} else if c, ok := closedRequestCard(v, in.Now); ok {
 			k.Cards = append(k.Cards, c)
 		} else {
 			k.HiddenDone++
 		}
 	}
 	for _, it := range in.Items {
-		key := itemKey{it.Org, it.ID}
-		// 閉じた依頼のカードは完了の列にあるので、まだ何かが要る項目をその中に入れると、ボードから見えなくなる
-		if linkedActive[key] || linkedClosed[key] && !needsAttention(it, in.Now) {
+		req, isLinked := linked[itemKey{it.Org, it.ID}]
+		// 閉じた依頼の済んだ項目は、依頼のカードが完了の列で代わりになる
+		if isLinked && !req.Active() && !needsAttention(it, in.Now) {
 			continue
 		}
 		if c, ok := itemCard(it, in.Now); ok {
+			if isLinked {
+				c.RequestID, c.RequestTitle = req.ID, req.Title
+			}
 			k.Cards = append(k.Cards, c)
 		} else {
 			k.HiddenDone++
@@ -182,53 +221,67 @@ func BuildKanban(in KanbanInput) Kanban {
 	return k
 }
 
-// requestCard は、依頼のカードを作る。出さない（閉じてから DoneWithin を過ぎた）ときは false
-func requestCard(v RequestView, in KanbanInput) (Card, bool) {
-	now := in.Now
+// newRequestCard は、依頼のカードの、列によらない欄を埋める
+func newRequestCard(v RequestView) Card {
 	c := Card{Kind: KindRequest, Org: v.Org, ID: v.ID, Title: v.Title, At: v.UpdatedAt, Dropped: v.State == request.StateDropped, Request: &v}
 	for _, t := range v.Children {
 		c.Children = append(c.Children, childOf(t))
 	}
-	if !v.Active() {
-		// 閉じた依頼には、待っている項目を出さない。紐づいた項目がまだ開いていれば、その項目は自分のカードに出る（決め 4）
-		switch {
-		case v.Notice == queue.NoticeUndelivered:
-			c.Column, c.Action, c.Reason = ColumnCheck, ActionRedeliver, "閉じた知らせが、司令塔に届いていない"
-		// pending の Stuck は、知らせる前のまま StuckAfter がたったか。知らせたが未読（announced）は、まだ進んでいるとみる（決め 1）
-		case v.Notice == queue.NoticeQueued && v.Stuck(now):
-			c.Column, c.Action, c.Reason = ColumnCheck, ActionResumeCommander, "閉じた知らせを、待ち受けが 5 分以上知らせていない"
-		case now.Sub(v.UpdatedAt) > DoneWithin:
-			return Card{}, false
-		default:
-			c.Column, c.Reason = ColumnDone, closeNoticeNote(v)
-		}
-		return c, true
+	return c
+}
+
+// closedRequestCard は、閉じた依頼のカードを作る。出さない（閉じてから DoneWithin を過ぎた）ときは false。
+// 待っている項目は出さない。紐づいた項目がまだ開いていれば、その項目は自分のカードに出る（決め 4）
+func closedRequestCard(v RequestView, now time.Time) (Card, bool) {
+	c := newRequestCard(v)
+	switch {
+	case v.Notice == queue.NoticeUndelivered:
+		c.Column, c.Action, c.Reason = ColumnCheck, ActionRedeliver, "閉じた知らせが、司令塔に届いていない"
+	// pending の Stuck は、知らせる前のまま StuckAfter がたったか。知らせたが未読（announced）は、まだ進んでいるとみる（決め 1）
+	case v.Notice == queue.NoticeQueued && v.Stuck(now):
+		c.Column, c.Action, c.Reason = ColumnCheck, ActionResumeCommander, "閉じた知らせを、待ち受けが 5 分以上知らせていない"
+	case now.Sub(v.UpdatedAt) > DoneWithin:
+		return Card{}, false
+	default:
+		c.Column, c.Reason = ColumnDone, closeNoticeNote(v)
 	}
-	c.Waiting = waitingOf(v.Items, now)
+	return c, true
+}
+
+// activeRequestCard は、終わっていない依頼のカードを作る。紐づいた項目は 1 件ずつ自分のカードに出るので、
+// 項目のカードで分かることしか無い依頼では false を返す。両方に出すと、1 つの用事が 2 枚に見える
+func activeRequestCard(v RequestView, in KanbanInput) (Card, bool) {
+	c := newRequestCard(v)
+	c.Waiting = waitingOf(v.Items, in.Now)
 	c.Priority = topPriority(c.Waiting)
 	childOK := in.ChildErrors[v.Org] == ""
 	view := request.View(v.Request, request.ViewInput{Children: v.Children, HCOK: childOK,
-		UserTurn: UserTurn(v.Items), Unanswered: Unanswered(v.Items), Now: now})
+		UserTurn: UserTurn(v.Items), Unanswered: Unanswered(v.Items), Now: in.Now})
 	switch {
-	case view == request.ViewYourTurn:
-		// 4 と 5。後回しにしていない項目が 1 つでもあれば、畳まない
-		c.Column = ColumnYourTurn
-		c.Folded = !slices.ContainsFunc(c.Waiting, func(w WaitingItem) bool { return !w.Snoozed })
 	case view == request.ViewStale:
 		c.Column, c.Action, c.Reason = ColumnCheck, ActionCheckCommander, "動いている子が無く、2 時間以上更新が無い"
-	case view == request.ViewNoUnanswered:
+	case view == request.ViewNoUnanswered && !slices.ContainsFunc(v.Items, func(it queue.Item) bool { return answerOnItsWay(it, in.Now) }):
 		c.Column, c.Action, c.Reason = ColumnCheck, ActionReissue, "ユーザー待ちなのに、未回答の項目が無い"
 	case childOK && len(stoppedChildren(c.Children)) > 0:
 		c.Column, c.Action = ColumnCheck, ActionAnswerChild
 		c.Reason = "子が止まっている（" + strings.Join(stoppedChildren(c.Children), "、") + "）"
+	case childOK && slices.ContainsFunc(c.Children, func(ch Child) bool { return ch.Live && ch.Status == "working" }):
+		c.Column = ColumnWorking
+	case slices.ContainsFunc(v.Items, func(it queue.Item) bool { return it.Status == queue.StatusOpen || inHand(it) }):
+		return Card{}, false
 	default:
-		if reason, action := stuckSummary(v.Items, now); action != "" {
-			c.Column, c.Action, c.Reason = ColumnCheck, action, reason
-		} else {
-			c.Column, c.Reason = ColumnWorking, requestProgressNote(v.Items)
-		}
+		c.Column = ColumnWorking
 	}
 	return c, true
+}
+
+// inHand は、回答したが、司令塔がまだ処理し終えていない項目かを返す。項目のカードは、作業中か要確認に出る
+func inHand(it queue.Item) bool { return it.Status == queue.StatusAnswered && it.From != "" }
+
+// answerOnItsWay は、回答が司令塔に渡っている途中かを返す。渡るまでは、依頼の状態がユーザー待ちのまま残るのがふつうなので、
+// 未回答の項目が無くても、項目の出し直しを頼まない。届いていない回答も含める。することは項目のカードの「送り直す」で、出し直しではないため
+func answerOnItsWay(it queue.Item, now time.Time) bool {
+	return inHand(it) && (it.Notice != "" || now.Sub(itemDoneAt(it)) < queue.StuckAfter)
 }
 
 // closeNoticeNote は、閉じた知らせがまだ届いていない依頼の、完了の列に出す 1 行
@@ -269,12 +322,15 @@ func topPriority(ws []WaitingItem) string {
 	return best
 }
 
+// isStopped は、動いている子が、止まっている（blocked か error）かを返す
+func isStopped(ch Child) bool { return ch.Live && (ch.Status == "blocked" || ch.Status == "error") }
+
 // stoppedChildren は、動いている子のうち、止まっているもの（blocked か error）を「名前 が 状態」で返す。
 // Rex の done と idle は、ターンが終わって次の指示を待っているだけなので、止まっているとはみない
 func stoppedChildren(cs []Child) []string {
 	var out []string
 	for _, ch := range cs {
-		if ch.Live && (ch.Status == "blocked" || ch.Status == "error") {
+		if isStopped(ch) {
 			out = append(out, ch.Name+" が "+ch.Status)
 		}
 	}
@@ -297,7 +353,8 @@ func stuckAction(it queue.Item, now time.Time) string {
 
 // needsAttention は、閉じた依頼に紐づいた項目でも、項目のカードにして見せるものかを返す（決め 4）
 func needsAttention(it queue.Item, now time.Time) bool {
-	return it.Status == queue.StatusOpen || stuckAction(it, now) != ""
+	// Notice がある回答は、司令塔に渡っている途中。ここで外すと、答えたとたんにカードが消え、届いたかを追えない
+	return it.Status == queue.StatusOpen || it.Notice != "" || stuckAction(it, now) != ""
 }
 
 // deliveryNoun は、項目の届けが運ぶものの名前。開いた項目の届けは打ち返し、回答済みの項目の届けは回答
@@ -316,37 +373,6 @@ func stuckReason(it queue.Item, action string) string {
 	return deliveryNoun(it) + "を、待ち受けが 5 分以上知らせていない"
 }
 
-// stuckSummary は、依頼に紐づいた項目のうち、届けが進んでいないものから すること を 1 つ選び、理由と合わせて返す（依頼の 9）。
-// すること は、あなたがすぐできるもの（送り直す）を先にする。理由の件数と名前は、その すること で片付く項目だけから作る
-func stuckSummary(items []queue.Item, now time.Time) (reason, action string) {
-	for _, it := range items {
-		if a := stuckAction(it, now); a != "" && (action == "" || actionRank(a) < actionRank(action)) {
-			action = a
-		}
-	}
-	if action == "" {
-		return "", ""
-	}
-	var hit []queue.Item
-	for _, it := range items {
-		if stuckAction(it, now) == action {
-			hit = append(hit, it)
-		}
-	}
-	noun := deliveryNoun(hit[0])
-	if slices.ContainsFunc(hit, func(it queue.Item) bool { return deliveryNoun(it) != noun }) {
-		noun = "回答・打ち返し"
-	}
-	if action == ActionRedeliver {
-		return fmt.Sprintf("%sが、司令塔に届いていない（%d 件）", noun, len(hit)), action
-	}
-	return fmt.Sprintf("%sを、待ち受けが 5 分以上知らせていない（%d 件）", noun, len(hit)), action
-}
-
-func actionRank(a string) int {
-	return slices.Index([]string{ActionRedeliver, ActionResumeCommander}, a)
-}
-
 // progressNote は、作業中の項目の今の様子を 1 行にする
 func progressNote(it queue.Item) string {
 	switch {
@@ -362,22 +388,7 @@ func progressNote(it queue.Item) string {
 	return "回答を届けた。AI が処理している"
 }
 
-// requestProgressNote は、作業中の依頼のカードに出す 1 行。紐づいた項目のうち、司令塔がまだ読んでいないもの、
-// 待ち受けがこれから知らせるもの、AI が返事を書いているものの順に、最初に当たったものを出す
-func requestProgressNote(items []queue.Item) string {
-	for _, match := range []func(queue.Item) bool{
-		func(it queue.Item) bool { return it.Notice == queue.NoticeUnread },
-		func(it queue.Item) bool { return it.Notice == queue.NoticeQueued },
-		func(it queue.Item) bool { return it.Status == queue.StatusOpen && it.Turn == queue.TurnAgent },
-	} {
-		if i := slices.IndexFunc(items, match); i >= 0 {
-			return progressNote(items[i])
-		}
-	}
-	return ""
-}
-
-// itemCard は、どの依頼にも紐づいていない項目のカードを作る。出さない（終わってから DoneWithin を過ぎた）ときは false
+// itemCard は、項目のカードを作る。依頼に紐づいていても、決まりは同じ。出さない（終わってから DoneWithin を過ぎた）ときは false
 func itemCard(it queue.Item, now time.Time) (Card, bool) {
 	c := Card{Kind: KindItem, Org: it.Org, ID: it.ID, Title: it.Title, Priority: it.Priority, Type: it.Type, At: itemAt(it)}
 	stuck := func(action string) {
@@ -392,9 +403,9 @@ func itemCard(it queue.Item, now time.Time) (Card, bool) {
 			c.Column, c.Reason = ColumnWorking, progressNote(it)
 		}
 	case it.Status == queue.StatusOpen:
-		c.Column, c.Folded = ColumnYourTurn, it.Snoozed(now)
+		c.Column, c.Folded, c.Summary = ColumnYourTurn, it.Snoozed(now), plain.Block(it.Summary)
 		if n := len(it.Thread); n > 0 && it.Thread[n-1].Role == queue.RoleAgent {
-			c.Reason = "AI から返事が来た"
+			c.Reason, c.Update = "AI から返事が来た", updateNote(it.Thread[n-1])
 		}
 	case it.Status == queue.StatusAnswered && stuckAction(it, now) != "":
 		stuck(stuckAction(it, now))
@@ -406,6 +417,15 @@ func itemCard(it queue.Item, now time.Time) (Card, bool) {
 		c.Column = ColumnDone
 	}
 	return c, true
+}
+
+// updateNote は、AI の返事で変わった所を 1 行にする。一度読んだ項目の、どこを読み直せばよいかが分かるようにするため
+func updateNote(e queue.ThreadEntry) string {
+	if len(e.Changed) > 0 {
+		return plain.Line(queue.ChangedLabel(e.Changed)) + "を直した"
+	}
+	first, _, _ := strings.Cut(strings.TrimSpace(plain.Block(e.Text)), "\n")
+	return "返事: " + plain.Cut(first, 80, "…")
 }
 
 // itemAt は、項目のカードに出す時刻。開いた項目はやり取りの最後か作った時刻、終わった項目は回答した時刻
@@ -426,6 +446,58 @@ func itemDoneAt(it queue.Item) time.Time {
 		return it.Answer.At
 	}
 	return it.CreatedAt
+}
+
+// crewOf は、動いている子を、止まっているもの・作業中・ほかの順に返す。同じ子が 2 つの依頼に紐づいていても、1 つにする
+func crewOf(in KanbanInput) []CrewMember {
+	out := []CrewMember{}
+	seen := map[string]bool{}
+	add := func(org string, t hc.Terminal, reqID, reqTitle string) {
+		ch, key := childOf(t), org+"/"+cmp.Or(t.Address, t.Name)
+		if !ch.Live || seen[key] {
+			return
+		}
+		seen[key] = true
+		m := CrewMember{Org: org, Name: ch.Name, Status: ch.Status, StatusAt: ch.StatusAt, RequestID: reqID, RequestTitle: reqTitle}
+		stopped := isStopped(ch)
+		// hc の題は端末の題で、いましていることとは限らない。止まってもいない、作業中でもない子の文は、前の作業のもの
+		if t.Rex != nil && (stopped || ch.Status == "working") {
+			m.Activity = plain.Line(t.Title)
+		}
+		if stopped {
+			m.StopReason = stopReason(t.StopKind)
+		}
+		out = append(out, m)
+	}
+	for _, v := range in.Requests {
+		for _, t := range v.Children {
+			add(v.Org, t, v.ID, v.Title)
+		}
+	}
+	for _, u := range in.Unlinked {
+		add(u.Org, u.Terminal, "", "")
+	}
+	rank := func(m CrewMember) int {
+		switch m.Status {
+		case "blocked", "error":
+			return 0
+		case "working":
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(out, func(a, b CrewMember) int {
+		return cmp.Or(cmp.Compare(rank(a), rank(b)), cmp.Compare(a.Org, b.Org), cmp.Compare(a.Name, b.Name))
+	})
+	return out
+}
+
+// stopReason は、Rex の記録の kind を画面の語にする。知らない値は、そのまま出す
+func stopReason(kind string) string {
+	if kind == "question" {
+		return "質問への答えを待っている"
+	}
+	return plain.Line(kind)
 }
 
 // childCard は、どの依頼にも紐づいていない子のカードを作る。終わった子は出さない

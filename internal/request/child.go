@@ -177,6 +177,9 @@ func rexTerminal(org string, p rex.Pane) hc.Terminal {
 		t.State = hc.StateLive
 		t.Status = p.Claude.State
 		t.Title = p.Claude.Msg
+		if p.Claude.State == "blocked" {
+			t.StopKind = p.Claude.Kind
+		}
 		if !p.Claude.UpdatedAt.IsZero() {
 			t.StatusMS = p.Claude.UpdatedAt.UnixMilli()
 		}

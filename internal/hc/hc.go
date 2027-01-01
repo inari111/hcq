@@ -37,6 +37,7 @@ type Terminal struct {
 	Labels   map[string]string `json:"labels,omitempty"`    // hc get のときだけ入る
 	Title    string            `json:"title,omitempty"`     // hc get のときだけ入る。Claude Code が付ける端末の題。Rex のタブでは、いましていることの文（program_status の msg）
 	StatusMS int64             `json:"status_ms,omitempty"` // hc get のときだけ入る。status が変わった時刻（Unix ミリ秒）。Rex のタブでは、Claude Code が最後に報告した時刻（updated_at）
+	StopKind string            `json:"stop_kind,omitempty"` // Rex のタブだけ。blocked の理由（program_status の kind。question など）
 	// Rex は、Rex で動く org のタブのいる場所。hcq の画面は、hc attach の代わりに、Rex.app で開く場所としてこれを出す。hc の terminal では nil
 	Rex *rex.Place `json:"rex,omitempty"`
 }

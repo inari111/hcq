@@ -138,8 +138,13 @@ func makeCardJSON(
     return j
 }
 
-func makeBoardResponse(_ jsons: [[String: Any]], hiddenDone: Int = 0, childErrors: [String: String] = [:]) -> BoardResponse {
-    decode(BoardResponse.self, ["cards": jsons, "hidden_done": hiddenDone, "child_errors": childErrors])
+func makeBoardResponse(
+    _ jsons: [[String: Any]], crew: [[String: Any]] = [], progress: [[String: Any]] = [],
+    hiddenDone: Int = 0, childErrors: [String: String] = [:]
+) -> BoardResponse {
+    decode(BoardResponse.self, [
+        "cards": jsons, "crew": crew, "progress": progress, "hidden_done": hiddenDone, "child_errors": childErrors,
+    ])
 }
 
 func makeCard(

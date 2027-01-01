@@ -2,6 +2,335 @@
   "body": {
     "cards": [
       {
+        "at": "2026-11-12T08:10:00+09:00",
+        "column": "your-turn",
+        "id": "20261112-0800-blog-01",
+        "kind": "item",
+        "org": "acme",
+        "priority": "P1",
+        "reason": "AI から返事が来た",
+        "request_id": "20261112-0845-01",
+        "request_title": "記事 API の移行",
+        "summary": "旧 API の利用者は 3 社",
+        "title": "記事 API の移行方式",
+        "type": "decision",
+        "update": "要約を直した"
+      },
+      {
+        "at": "2026-11-12T08:30:00+09:00",
+        "column": "your-turn",
+        "id": "20261112-0830-ops-01",
+        "kind": "item",
+        "org": "acme",
+        "priority": "P2",
+        "title": "証明書を更新する",
+        "type": "user-action"
+      },
+      {
+        "at": "2026-11-12T08:30:00+09:00",
+        "column": "your-turn",
+        "id": "20261112-0830-ux-01",
+        "kind": "item",
+        "org": "acme",
+        "priority": "P2",
+        "title": "検索の候補を出す",
+        "type": "idea"
+      },
+      {
+        "at": "2026-11-12T08:40:00+09:00",
+        "column": "your-turn",
+        "id": "20261112-0840-api-01",
+        "kind": "item",
+        "org": "beta",
+        "priority": "P2",
+        "title": "API の鍵が要る",
+        "type": "blocked"
+      },
+      {
+        "at": "2026-11-12T08:30:00+09:00",
+        "column": "your-turn",
+        "id": "20261112-0830-ux-02",
+        "kind": "item",
+        "org": "acme",
+        "priority": "P3",
+        "title": "色を変えた",
+        "type": "fyi"
+      },
+      {
+        "at": "2026-11-12T08:20:00+09:00",
+        "column": "your-turn",
+        "folded": true,
+        "id": "20261112-0820-api-01",
+        "kind": "item",
+        "org": "beta",
+        "priority": "P3",
+        "request_id": "20261112-0847-01",
+        "request_title": "ログ基盤の整理",
+        "title": "古い API キーを整理する",
+        "type": "idea"
+      },
+      {
+        "at": "2026-11-12T08:30:00+09:00",
+        "column": "your-turn",
+        "folded": true,
+        "id": "20261112-0830-blog-01",
+        "kind": "item",
+        "org": "acme",
+        "priority": "P3",
+        "title": "古いタグを整理する",
+        "type": "idea"
+      },
+      {
+        "action": "resume-commander",
+        "action_label": "司令塔のタブを開いて、ターンを 1 つ進める",
+        "at": "2026-11-12T08:46:00+09:00",
+        "column": "check",
+        "id": "beta",
+        "kind": "org",
+        "org": "beta",
+        "reason": "回答が、司令塔に届かない。司令塔がまだ読んでいない届けが、5 分以上残っている",
+        "title": "待ち受け（hcq wait）が動いていない"
+      },
+      {
+        "action": "close-child",
+        "action_label": "要らなければ、タブを閉じる",
+        "at": "2026-11-12T08:58:00+09:00",
+        "children": [
+          {
+            "live": true,
+            "name": "beta-ask",
+            "status": "blocked",
+            "status_at": "2026-11-12T08:58:00+09:00"
+          }
+        ],
+        "column": "check",
+        "id": "beta-ask",
+        "kind": "child",
+        "org": "beta",
+        "reason": "依頼に紐づいていない子が残っている（状態は blocked）",
+        "title": "beta-ask"
+      },
+      {
+        "action": "close-child",
+        "action_label": "要らなければ、タブを閉じる",
+        "at": "2026-11-12T08:58:00+09:00",
+        "children": [
+          {
+            "live": true,
+            "name": "beta-forgot",
+            "status": "done",
+            "status_at": "2026-11-12T08:58:00+09:00"
+          }
+        ],
+        "column": "check",
+        "id": "beta-forgot",
+        "kind": "child",
+        "org": "beta",
+        "reason": "依頼に紐づいていない子が残っている（状態は done）",
+        "title": "beta-forgot"
+      },
+      {
+        "action": "redeliver",
+        "action_label": "送り直す",
+        "at": "2026-11-12T08:55:00+09:00",
+        "column": "check",
+        "id": "20261112-0850-01",
+        "kind": "request",
+        "org": "acme",
+        "reason": "閉じた知らせが、司令塔に届いていない",
+        "request": {
+          "children": [],
+          "children_from": "hc",
+          "created_at": "2026-11-12T08:50:00+09:00",
+          "delivery": {
+            "at": "2026-11-12T08:55:00+09:00",
+            "attempts": 1,
+            "error": "hc send が exit 3 で終わった: not_found",
+            "state": "undelivered",
+            "to": "acme"
+          },
+          "id": "20261112-0850-01",
+          "linked_items": [],
+          "notes": [
+            {
+              "at": "2026-11-12T08:55:00+09:00",
+              "text": "ユーザーが閉じた（web）"
+            }
+          ],
+          "notice": "undelivered",
+          "org": "acme",
+          "state": "done",
+          "timeline": [
+            {
+              "at": "2026-11-12T08:55:00+09:00",
+              "kind": "notified",
+              "text": "閉じたことを司令塔に知らせられなかった: hc send が exit 3 で終わった: not_found",
+              "warn": true,
+              "who": "acme"
+            },
+            {
+              "at": "2026-11-12T08:55:00+09:00",
+              "kind": "note",
+              "text": "ユーザーが閉じた（web）"
+            },
+            {
+              "at": "2026-11-12T08:50:00+09:00",
+              "kind": "created",
+              "text": "依頼を作った: 古い設定の整理"
+            }
+          ],
+          "title": "古い設定の整理",
+          "updated_at": "2026-11-12T08:55:00+09:00",
+          "user_turn": 0,
+          "view": "done",
+          "view_label": "完了"
+        },
+        "title": "古い設定の整理"
+      },
+      {
+        "action": "redeliver",
+        "action_label": "送り直す",
+        "at": "2026-11-12T08:25:00+09:00",
+        "column": "check",
+        "id": "20261112-0820-infra-01",
+        "kind": "item",
+        "org": "acme",
+        "priority": "P2",
+        "reason": "回答が、司令塔に届いていない",
+        "title": "インフラの変更を確認",
+        "type": "review"
+      },
+      {
+        "action": "close-child",
+        "action_label": "要らなければ、タブを閉じる",
+        "children": [
+          {
+            "live": true,
+            "name": "acme-forgot",
+            "status": "done"
+          }
+        ],
+        "column": "check",
+        "id": "acme-forgot",
+        "kind": "child",
+        "org": "acme",
+        "reason": "依頼に紐づいていない子が残っている（状態は done）",
+        "title": "acme-forgot"
+      },
+      {
+        "at": "2026-11-12T08:59:00+09:00",
+        "column": "working",
+        "id": "20261112-0840-api-03",
+        "kind": "item",
+        "org": "beta",
+        "priority": "P2",
+        "reason": "回答を、待ち受けがこれから知らせる",
+        "title": "ログの形式",
+        "type": "decision"
+      },
+      {
+        "at": "2026-11-12T08:47:00+09:00",
+        "children": [
+          {
+            "live": true,
+            "name": "beta-logger",
+            "status": "working",
+            "status_at": "2026-11-12T08:58:00+09:00"
+          }
+        ],
+        "column": "working",
+        "id": "20261112-0847-01",
+        "kind": "request",
+        "org": "beta",
+        "priority": "P3",
+        "request": {
+          "children": [
+            {
+              "address": "block:l",
+              "agent": "claude-code",
+              "name": "beta-logger",
+              "rex": {
+                "block": "block:l",
+                "capture": "rex capture -s beta -w beta-logger --trim",
+                "session": "beta",
+                "started_at": "2026-11-12T08:47:00+09:00",
+                "tab": "beta-logger"
+              },
+              "state": "live",
+              "status": "working",
+              "status_ms": 1794441480000
+            }
+          ],
+          "children_from": "rex",
+          "created_at": "2026-11-12T08:47:00+09:00",
+          "id": "20261112-0847-01",
+          "items": [
+            "20261112-0820-api-01"
+          ],
+          "linked_children": [
+            {
+              "block": "block:l",
+              "name": "beta-logger",
+              "started_at": "2026-11-12T08:47:00+09:00"
+            }
+          ],
+          "linked_items": [
+            {
+              "area": "api",
+              "created_at": "2026-11-12T08:20:00+09:00",
+              "from": "beta-lead",
+              "id": "20261112-0820-api-01",
+              "org": "beta",
+              "priority": "P3",
+              "snooze_until": "2026-11-12T12:00:00+09:00",
+              "status": "open",
+              "title": "古い API キーを整理する",
+              "turn": "user",
+              "type": "idea"
+            }
+          ],
+          "org": "beta",
+          "state": "working",
+          "summary": "ログの形式をそろえる",
+          "timeline": [
+            {
+              "at": "2026-11-12T08:58:00+09:00",
+              "kind": "child",
+              "text": "working",
+              "who": "beta-logger"
+            },
+            {
+              "at": "2026-11-12T08:47:00+09:00",
+              "kind": "created",
+              "text": "依頼を作った: ログ基盤の整理"
+            },
+            {
+              "at": "2026-11-12T08:20:00+09:00",
+              "item": "20261112-0820-api-01",
+              "kind": "item",
+              "ref": "古い API キーを整理する",
+              "text": "P3 idea を出した",
+              "who": "beta-lead"
+            }
+          ],
+          "title": "ログ基盤の整理",
+          "updated_at": "2026-11-12T08:47:00+09:00",
+          "user_turn": 1,
+          "view": "your-turn",
+          "view_label": "あなたの番"
+        },
+        "title": "ログ基盤の整理",
+        "waiting": [
+          {
+            "id": "20261112-0820-api-01",
+            "priority": "P3",
+            "snoozed": true,
+            "title": "古い API キーを整理する",
+            "type": "idea"
+          }
+        ]
+      },
+      {
         "at": "2026-11-12T08:46:00+09:00",
         "children": [
           {
@@ -10,7 +339,7 @@
             "status": "working"
           }
         ],
-        "column": "your-turn",
+        "column": "working",
         "id": "20261112-0845-01",
         "kind": "request",
         "org": "acme",
@@ -159,289 +488,6 @@
         ]
       },
       {
-        "at": "2026-11-12T08:30:00+09:00",
-        "column": "your-turn",
-        "id": "20261112-0830-ops-01",
-        "kind": "item",
-        "org": "acme",
-        "priority": "P2",
-        "title": "証明書を更新する",
-        "type": "user-action"
-      },
-      {
-        "at": "2026-11-12T08:30:00+09:00",
-        "column": "your-turn",
-        "id": "20261112-0830-ux-01",
-        "kind": "item",
-        "org": "acme",
-        "priority": "P2",
-        "title": "検索の候補を出す",
-        "type": "idea"
-      },
-      {
-        "at": "2026-11-12T08:40:00+09:00",
-        "column": "your-turn",
-        "id": "20261112-0840-api-01",
-        "kind": "item",
-        "org": "beta",
-        "priority": "P2",
-        "title": "API の鍵が要る",
-        "type": "blocked"
-      },
-      {
-        "at": "2026-11-12T08:30:00+09:00",
-        "column": "your-turn",
-        "id": "20261112-0830-ux-02",
-        "kind": "item",
-        "org": "acme",
-        "priority": "P3",
-        "title": "色を変えた",
-        "type": "fyi"
-      },
-      {
-        "at": "2026-11-12T08:30:00+09:00",
-        "column": "your-turn",
-        "folded": true,
-        "id": "20261112-0830-blog-01",
-        "kind": "item",
-        "org": "acme",
-        "priority": "P3",
-        "title": "古いタグを整理する",
-        "type": "idea"
-      },
-      {
-        "at": "2026-11-12T08:47:00+09:00",
-        "children": [
-          {
-            "live": true,
-            "name": "beta-logger",
-            "status": "working",
-            "status_at": "2026-11-12T08:58:00+09:00"
-          }
-        ],
-        "column": "your-turn",
-        "folded": true,
-        "id": "20261112-0847-01",
-        "kind": "request",
-        "org": "beta",
-        "priority": "P3",
-        "request": {
-          "children": [
-            {
-              "address": "block:l",
-              "agent": "claude-code",
-              "name": "beta-logger",
-              "rex": {
-                "block": "block:l",
-                "capture": "rex capture -s beta -w beta-logger --trim",
-                "session": "beta",
-                "started_at": "2026-11-12T08:47:00+09:00",
-                "tab": "beta-logger"
-              },
-              "state": "live",
-              "status": "working",
-              "status_ms": 1794441480000
-            }
-          ],
-          "children_from": "rex",
-          "created_at": "2026-11-12T08:47:00+09:00",
-          "id": "20261112-0847-01",
-          "items": [
-            "20261112-0820-api-01"
-          ],
-          "linked_children": [
-            {
-              "block": "block:l",
-              "name": "beta-logger",
-              "started_at": "2026-11-12T08:47:00+09:00"
-            }
-          ],
-          "linked_items": [
-            {
-              "area": "api",
-              "created_at": "2026-11-12T08:20:00+09:00",
-              "from": "beta-lead",
-              "id": "20261112-0820-api-01",
-              "org": "beta",
-              "priority": "P3",
-              "snooze_until": "2026-11-12T12:00:00+09:00",
-              "status": "open",
-              "title": "古い API キーを整理する",
-              "turn": "user",
-              "type": "idea"
-            }
-          ],
-          "org": "beta",
-          "state": "working",
-          "summary": "ログの形式をそろえる",
-          "timeline": [
-            {
-              "at": "2026-11-12T08:58:00+09:00",
-              "kind": "child",
-              "text": "working",
-              "who": "beta-logger"
-            },
-            {
-              "at": "2026-11-12T08:47:00+09:00",
-              "kind": "created",
-              "text": "依頼を作った: ログ基盤の整理"
-            },
-            {
-              "at": "2026-11-12T08:20:00+09:00",
-              "item": "20261112-0820-api-01",
-              "kind": "item",
-              "ref": "古い API キーを整理する",
-              "text": "P3 idea を出した",
-              "who": "beta-lead"
-            }
-          ],
-          "title": "ログ基盤の整理",
-          "updated_at": "2026-11-12T08:47:00+09:00",
-          "user_turn": 1,
-          "view": "your-turn",
-          "view_label": "あなたの番"
-        },
-        "title": "ログ基盤の整理",
-        "waiting": [
-          {
-            "id": "20261112-0820-api-01",
-            "priority": "P3",
-            "snoozed": true,
-            "title": "古い API キーを整理する",
-            "type": "idea"
-          }
-        ]
-      },
-      {
-        "action": "resume-commander",
-        "action_label": "司令塔のタブを開いて、ターンを 1 つ進める",
-        "at": "2026-11-12T08:46:00+09:00",
-        "column": "check",
-        "id": "beta",
-        "kind": "org",
-        "org": "beta",
-        "reason": "回答が、司令塔に届かない。司令塔がまだ読んでいない届けが、5 分以上残っている",
-        "title": "待ち受け（hcq wait）が動いていない"
-      },
-      {
-        "action": "close-child",
-        "action_label": "要らなければ、タブを閉じる",
-        "at": "2026-11-12T08:58:00+09:00",
-        "children": [
-          {
-            "live": true,
-            "name": "beta-forgot",
-            "status": "done",
-            "status_at": "2026-11-12T08:58:00+09:00"
-          }
-        ],
-        "column": "check",
-        "id": "beta-forgot",
-        "kind": "child",
-        "org": "beta",
-        "reason": "依頼に紐づいていない子が残っている（状態は done）",
-        "title": "beta-forgot"
-      },
-      {
-        "action": "redeliver",
-        "action_label": "送り直す",
-        "at": "2026-11-12T08:55:00+09:00",
-        "column": "check",
-        "id": "20261112-0850-01",
-        "kind": "request",
-        "org": "acme",
-        "reason": "閉じた知らせが、司令塔に届いていない",
-        "request": {
-          "children": [],
-          "children_from": "hc",
-          "created_at": "2026-11-12T08:50:00+09:00",
-          "delivery": {
-            "at": "2026-11-12T08:55:00+09:00",
-            "attempts": 1,
-            "error": "hc send が exit 3 で終わった: not_found",
-            "state": "undelivered",
-            "to": "acme"
-          },
-          "id": "20261112-0850-01",
-          "linked_items": [],
-          "notes": [
-            {
-              "at": "2026-11-12T08:55:00+09:00",
-              "text": "ユーザーが閉じた（web）"
-            }
-          ],
-          "notice": "undelivered",
-          "org": "acme",
-          "state": "done",
-          "timeline": [
-            {
-              "at": "2026-11-12T08:55:00+09:00",
-              "kind": "notified",
-              "text": "閉じたことを司令塔に知らせられなかった: hc send が exit 3 で終わった: not_found",
-              "warn": true,
-              "who": "acme"
-            },
-            {
-              "at": "2026-11-12T08:55:00+09:00",
-              "kind": "note",
-              "text": "ユーザーが閉じた（web）"
-            },
-            {
-              "at": "2026-11-12T08:50:00+09:00",
-              "kind": "created",
-              "text": "依頼を作った: 古い設定の整理"
-            }
-          ],
-          "title": "古い設定の整理",
-          "updated_at": "2026-11-12T08:55:00+09:00",
-          "user_turn": 0,
-          "view": "done",
-          "view_label": "完了"
-        },
-        "title": "古い設定の整理"
-      },
-      {
-        "action": "redeliver",
-        "action_label": "送り直す",
-        "at": "2026-11-12T08:25:00+09:00",
-        "column": "check",
-        "id": "20261112-0820-infra-01",
-        "kind": "item",
-        "org": "acme",
-        "priority": "P2",
-        "reason": "回答が、司令塔に届いていない",
-        "title": "インフラの変更を確認",
-        "type": "review"
-      },
-      {
-        "action": "close-child",
-        "action_label": "要らなければ、タブを閉じる",
-        "children": [
-          {
-            "live": true,
-            "name": "acme-forgot",
-            "status": "done"
-          }
-        ],
-        "column": "check",
-        "id": "acme-forgot",
-        "kind": "child",
-        "org": "acme",
-        "reason": "依頼に紐づいていない子が残っている（状態は done）",
-        "title": "acme-forgot"
-      },
-      {
-        "at": "2026-11-12T08:59:00+09:00",
-        "column": "working",
-        "id": "20261112-0840-api-03",
-        "kind": "item",
-        "org": "beta",
-        "priority": "P2",
-        "reason": "回答を、待ち受けがこれから知らせる",
-        "title": "ログの形式",
-        "type": "decision"
-      },
-      {
         "at": "2026-11-12T08:40:00+09:00",
         "column": "working",
         "id": "20261112-0840-api-02",
@@ -514,7 +560,62 @@
         "type": "fyi"
       }
     ],
-    "hidden_done": 0
+    "crew": [
+      {
+        "activity": "どちらの形式にしますか",
+        "name": "beta-ask",
+        "org": "beta",
+        "status": "blocked",
+        "status_at": "2026-11-12T08:58:00+09:00",
+        "stop_reason": "質問への答えを待っている"
+      },
+      {
+        "name": "acme-migrate",
+        "org": "acme",
+        "request_id": "20261112-0845-01",
+        "request_title": "記事 API の移行",
+        "status": "working"
+      },
+      {
+        "name": "beta-logger",
+        "org": "beta",
+        "request_id": "20261112-0847-01",
+        "request_title": "ログ基盤の整理",
+        "status": "working",
+        "status_at": "2026-11-12T08:58:00+09:00"
+      },
+      {
+        "name": "acme-forgot",
+        "org": "acme",
+        "status": "done"
+      },
+      {
+        "name": "beta-forgot",
+        "org": "beta",
+        "status": "done",
+        "status_at": "2026-11-12T08:58:00+09:00"
+      }
+    ],
+    "hidden_done": 0,
+    "progress": [
+      {
+        "answered": 0,
+        "id": "20261112-0845-01",
+        "items": 1,
+        "org": "acme",
+        "plan_done": 1,
+        "plan_next": "段階 2 両方に書く",
+        "plan_total": 2,
+        "title": "記事 API の移行"
+      },
+      {
+        "answered": 0,
+        "id": "20261112-0847-01",
+        "items": 1,
+        "org": "beta",
+        "title": "ログ基盤の整理"
+      }
+    ]
   },
   "content_type": "application/json; charset=utf-8",
   "status": 200

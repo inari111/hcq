@@ -92,28 +92,14 @@ import Testing
         #expect(!visible.closeDetail)
     }
 
-    // Enter で開く項目（app.js:1268-1279）
-    @Test func requestTargetPrefersWaiting() {
-        let items = [makeItemJSON(id: "q", notice: "queued"), makeItemJSON(id: "u", notice: "undelivered")]
+    // Enter で開くのは、あなたを待っている項目。届いていない回答は、自分のカードから送り直す
+    @Test func requestTargetIsWaitingItem() {
         let waiting = [["id": "w1", "priority": "P1", "type": "decision", "title": "t"], ["id": "w2", "priority": "P1", "type": "decision", "title": "t"]]
-        let both = makeCard("r", request: ["linked_items": items], extra: ["waiting": waiting, "action": "redeliver"])
-        #expect(BoardNav.requestTarget(both) == ItemKey(org: "alpha", id: "w1"))
-        #expect(BoardLabels.enterHint(both) == "Enter あなたを待っている項目を開く")
-
-        let redeliver = makeCard("r", request: ["linked_items": items], extra: ["action": "redeliver"])
-        #expect(BoardNav.requestTarget(redeliver) == ItemKey(org: "alpha", id: "u"))
-        #expect(BoardLabels.enterHint(redeliver) == "Enter 届けが止まっている項目を開く")
-        let resume = makeCard("r", request: ["linked_items": items], extra: ["action": "resume-commander"])
-        #expect(BoardNav.requestTarget(resume) == ItemKey(org: "alpha", id: "q"))
-
-        #expect(BoardNav.requestTarget(makeCard("r", request: ["linked_items": items], extra: ["action": "reissue"])) == nil)
-        #expect(BoardNav.requestTarget(makeCard("r", request: ["linked_items": items])) == nil)
-        // 閉じた依頼の「すること」は、閉じた知らせに効く（d）
-        for state in ["done", "dropped"] {
-            let closed = makeCard("r", state: state, request: ["linked_items": items], extra: ["action": "redeliver"])
-            #expect(BoardNav.requestTarget(closed) == nil)
-            #expect(BoardLabels.enterHint(closed) == nil)
-        }
+        let card = makeCard("r", extra: ["waiting": waiting])
+        #expect(BoardNav.requestTarget(card) == ItemKey(org: "alpha", id: "w1"))
+        #expect(BoardLabels.enterHint(card) == "Enter あなたを待っている項目を開く")
+        #expect(BoardNav.requestTarget(makeCard("r")) == nil)
+        #expect(BoardLabels.enterHint(makeCard("r")) == nil)
         #expect(BoardNav.requestTarget(makeCard("i", kind: "item")) == nil)
     }
 
@@ -158,21 +144,52 @@ import Testing
         #expect(BoardNav.yourTurnCount(cards) == 1)
     }
 
-    // 依頼に紐づいた項目が増えても、カードは増えない。件数が変わらないと、新しく来たことに気づけない
-    @Test func boardCountsLinkedItems() {
-        func waiting(_ id: String, snoozed: Bool = false) -> [String: Any] {
-            ["id": id, "priority": "P2", "type": "decision", "title": "t-\(id)", "snoozed": snoozed]
-        }
-        func count(_ linked: [[String: Any]]) -> Int {
-            BoardNav.yourTurnCount(makeBoardResponse([
-                makeCardJSON("i1", kind: "item", column: "your-turn"),
-                makeCardJSON("r1", column: "your-turn", extra: ["waiting": linked]),
-                makeCardJSON("w1"),
-            ]).cards)
-        }
-        #expect(count([waiting("l1"), waiting("l2")]) == 3)
-        #expect(count([waiting("l1"), waiting("l2"), waiting("l3")]) == 4)
-        // 後回しにした項目は、依頼の中にあっても数えない
-        #expect(count([waiting("l1"), waiting("l2", snoozed: true)]) == 2)
+    // 見出しと表示のボタンの件数は、見えているカードの枚数。依頼のカードの中の項目は、自分のカードにも出るので数えない
+    @Test func boardCountEqualsCards() {
+        let waiting: [[String: Any]] = ["l1", "l2"].map { ["id": $0, "priority": "P2", "type": "decision", "title": "t"] }
+        let cards = makeBoardResponse([
+            makeCardJSON("l1", kind: "item", column: "your-turn"), makeCardJSON("l2", kind: "item", column: "your-turn"),
+            makeCardJSON("i1", kind: "item", column: "your-turn"), makeCardJSON("s", kind: "item", column: "your-turn", folded: true),
+            makeCardJSON("r1", column: "check", extra: ["waiting": waiting]),
+        ]).cards
+        #expect(BoardNav.yourTurnCount(cards) == 3)
+        #expect(BoardNav.yourTurnCount(cards) == BoardNav.column(cards, .yourTurn, foldOpen: false).count)
+    }
+
+    // 全部のカードに要約を出すと、列が長くなって一覧できない
+    @Test func onlyTopCardShowsSummary() {
+        let summary = ["summary": "決めること"]
+        let cards = makeBoardResponse([
+            makeCardJSON("s", kind: "item", column: "your-turn", folded: true, extra: summary),
+            makeCardJSON("a", kind: "item", column: "your-turn", extra: summary),
+            makeCardJSON("b", kind: "item", column: "your-turn", extra: summary),
+            makeCardJSON("w", kind: "item", column: "working", extra: summary),
+        ]).cards
+        #expect(cards.map { BoardNav.summary($0, in: cards) } == [nil, "決めること", nil, nil])
+        // 先頭に要約が無ければ、次のカードに繰り下げない。どれが先頭かが分からなくなるため
+        let blank = makeBoardResponse([
+            makeCardJSON("a", kind: "item", column: "your-turn"), makeCardJSON("b", kind: "item", column: "your-turn", extra: summary),
+        ]).cards
+        #expect(blank.map { BoardNav.summary($0, in: blank) } == [nil, nil])
+    }
+
+    // 列がつぶれるほど狭いときは、進行状況の欄より、列と詳細を優先する
+    @Test func sidePanelYieldsToColumns() {
+        #expect(BoardNav.showsSide(width: 1400, detail: 0))
+        #expect(!BoardNav.showsSide(width: 860, detail: 0))
+        #expect(!BoardNav.showsSide(width: 1200, detail: 432))
+        #expect(BoardNav.showsSide(width: 1800, detail: 648))
+    }
+
+    // 列が変わったカードだけを動かす。来たもの、消えたもの、同じ列で並びが変わったものは含めない
+    @Test func movedCardsAreThoseChangingColumn() {
+        let old = makeBoardResponse([
+            makeCardJSON("a", kind: "item", column: "your-turn"), makeCardJSON("b", kind: "item", column: "your-turn"), makeCardJSON("gone", kind: "item"),
+        ]).cards
+        let new = makeBoardResponse([
+            makeCardJSON("b", kind: "item", column: "your-turn"), makeCardJSON("a", kind: "item", column: "working"), makeCardJSON("c", kind: "item"),
+        ]).cards
+        #expect(BoardNav.moved(from: old, to: new) == ["item/alpha/a"])
+        #expect(BoardNav.moved(from: [], to: new).isEmpty)
     }
 }

@@ -136,7 +136,7 @@ func TestKanbanRequestColumns(t *testing.T) {
 		req      RequestView
 		childErr bool   // acme の子を読めなかった
 		column   string // 空なら、カードを出さない
-		folded   bool
+		byItem   bool   // 項目のカードで分かるので、依頼のカードは出さない。終わったものにも数えない
 		action   string
 	}{
 		// 1. 閉じた。閉じた知らせが、司令塔に届いていない
@@ -164,20 +164,19 @@ func TestKanbanRequestColumns(t *testing.T) {
 		{name: "閉じてから、ちょうど 7 日", req: reqView("r1", request.StateDone, before(7*day)), column: ColumnDone},
 		// 3. 閉じた。閉じてから 7 日を過ぎた
 		{name: "閉じてから 7 日を過ぎた", req: reqView("r1", request.StateDone, before(7*day+time.Second))},
-		// 4. あなたの番の項目がある（後回しにしていないもの）
+		// 4. あなたの番の項目があるだけ
 		{name: "作業中で、あなたの番の項目がある",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1"))),
-			column: ColumnYourTurn},
+			byItem: true},
 		{name: "ユーザー待ちで、あなたの番の項目がある",
 			req:    reqView("r1", request.StateWaiting, before(time.Hour), linked(item("i1"))),
-			column: ColumnYourTurn},
+			byItem: true},
 		{name: "後回しの項目と、後回しでない項目がある",
 			req:    reqView("r1", request.StateWaiting, before(time.Hour), linked(item("i1", snoozed), item("i2"))),
-			column: ColumnYourTurn},
-		// 5. あなたの番の項目が、後回しにしたものだけ
+			byItem: true},
 		{name: "あなたの番の項目が、後回しにしたものだけ",
 			req:    reqView("r1", request.StateWaiting, before(time.Hour), linked(item("i1", snoozed))),
-			column: ColumnYourTurn, folded: true},
+			byItem: true},
 		// 6. 動いている子が無く、2 時間以上更新が無い
 		{name: "子がいなくて、3 時間更新が無い",
 			req:    reqView("r1", request.StateWorking, before(3*time.Hour)),
@@ -196,7 +195,7 @@ func TestKanbanRequestColumns(t *testing.T) {
 			column: ColumnCheck, action: ActionReissue},
 		{name: "ユーザー待ちで、打ち返しに AI が返事を書いていて、3 時間更新が無い",
 			req:    reqView("r1", request.StateWaiting, before(3*time.Hour), linked(item("i1", agentTurn, delivery(queue.DeliveryDelivered, "", before(30*time.Minute), 1)))),
-			column: ColumnWorking},
+			byItem: true},
 		// 7. ユーザー待ちなのに、未回答の項目が無い
 		{name: "ユーザー待ちで、紐づいた項目が無い",
 			req:    reqView("r1", request.StateWaiting, before(time.Hour)),
@@ -211,6 +210,12 @@ func TestKanbanRequestColumns(t *testing.T) {
 		{name: "子が error（hc）",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), kids(liveChild("acme-pdf", "error"))),
 			column: ColumnCheck, action: ActionAnswerChild},
+		{name: "子が動いていて、あなたの番の項目もある",
+			req:    reqView("r1", request.StateWaiting, before(time.Hour), linked(item("i1")), kids(liveChild("acme-a", "working"))),
+			column: ColumnWorking},
+		{name: "子が done で、あなたの番の項目がある",
+			req:    reqView("r1", request.StateWaiting, before(time.Hour), linked(item("i1")), kids(liveChild("acme-a", "done"))),
+			byItem: true},
 		{name: "子が done", req: reqView("r1", request.StateWorking, before(time.Hour), kids(liveChild("acme-a", "done"))), column: ColumnWorking},
 		{name: "子が idle（Rex で起動し直された直後）", req: reqView("r1", request.StateWorking, before(time.Hour), kids(liveChild("acme-a", "idle"))), column: ColumnWorking},
 		{name: "子が working", req: reqView("r1", request.StateWorking, before(time.Hour), kids(liveChild("acme-a", "working"))), column: ColumnWorking},
@@ -221,48 +226,48 @@ func TestKanbanRequestColumns(t *testing.T) {
 		{name: "子を読めない org で、読めた子が blocked",
 			req:      reqView("r1", request.StateWorking, before(time.Hour), kids(liveChild("acme-pdf", "blocked"))),
 			childErr: true, column: ColumnWorking},
-		// 9. 紐づいた項目に、回答が届いていないものがある
+		// 9. 紐づいた項目の回答か打ち返しが、司令塔に渡っている途中か、届いていない
 		{name: "回答が届かなかった",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(answeredUndelivered)),
-			column: ColumnCheck, action: ActionRedeliver},
+			byItem: true},
 		{name: "回答を、待ち受けが 5 分知らせていない",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1", answered(before(5*time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(5*time.Minute), 0)))),
-			column: ColumnCheck, action: ActionResumeCommander},
+			byItem: true},
 		{name: "回答を、待ち受けがこれから知らせる",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1", answered(before(4*time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(4*time.Minute), 0)))),
-			column: ColumnWorking},
+			byItem: true},
 		{name: "子が from の項目の回答も、待ち受けが司令塔にこれから知らせる",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1", from("acme-agent-docs"), answered(before(time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(time.Minute), 0)))),
-			column: ColumnWorking},
+			byItem: true},
 		{name: "回答を 2 回知らせたが、まだ読まれていない（決め 1）",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1", answered(before(20*time.Minute)), delivery(queue.DeliveryAnnounced, queue.NoticeUnread, before(5*time.Minute), 2)))),
-			column: ColumnWorking},
+			byItem: true},
 		{name: "打ち返しが届かなかった（決め 2）",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1", agentTurn, delivery(queue.DeliveryUndelivered, queue.NoticeUndelivered, before(30*time.Minute), 1)))),
-			column: ColumnCheck, action: ActionRedeliver},
+			byItem: true},
 		{name: "打ち返しに、AI が返事を書いている",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(item("i1", agentTurn, delivery(queue.DeliveryDelivered, "", before(30*time.Minute), 1)))),
-			column: ColumnWorking},
+			byItem: true},
 		// 10. 上のどれでもない
 		{name: "作業中で、気になることが無い",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), kids(liveChild("acme-a", "working"))),
 			column: ColumnWorking},
 		// 2 つの行に当たるときは、先の行の列に入る
-		{name: "あなたの番の項目があり、子が blocked（4 が 8 より先）",
+		{name: "あなたの番の項目があり、子が blocked。項目に答えても、止まった子は進まない",
 			req:    reqView("r1", request.StateWaiting, before(time.Hour), linked(item("i1")), kids(liveChild("acme-pdf", "blocked"))),
-			column: ColumnYourTurn},
-		{name: "後回しの項目だけで、子が blocked（5 が 8 より先）",
+			column: ColumnCheck, action: ActionAnswerChild},
+		{name: "後回しの項目だけで、子が blocked",
 			req:    reqView("r1", request.StateWaiting, before(time.Hour), linked(item("i1", snoozed)), kids(liveChild("acme-pdf", "blocked"))),
-			column: ColumnYourTurn, folded: true},
-		{name: "あなたの番の項目があり、回答が届いていない項目もある（4 が 9 より先）",
+			column: ColumnCheck, action: ActionAnswerChild},
+		{name: "あなたの番の項目があり、回答が届いていない項目もある",
 			req:    reqView("r1", request.StateWaiting, before(time.Hour), linked(item("i1"), answeredUndelivered)),
-			column: ColumnYourTurn},
+			byItem: true},
 		{name: "更新が無く、回答が届いていない（6 が 9 より先）",
 			req:    reqView("r1", request.StateWorking, before(3*time.Hour), linked(answeredUndelivered)),
 			column: ColumnCheck, action: ActionCheckCommander},
-		{name: "未回答の項目が無く、回答が届いていない（7 が 9 より先）",
+		{name: "未回答の項目が無く、回答が届いていない。することは送り直しで、出し直しではない",
 			req:    reqView("r1", request.StateWaiting, before(time.Hour), linked(answeredUndelivered)),
-			column: ColumnCheck, action: ActionReissue},
+			byItem: true},
 		{name: "子が blocked で、回答が届いていない（8 が 9 より先）",
 			req:    reqView("r1", request.StateWorking, before(time.Hour), linked(answeredUndelivered), kids(liveChild("acme-pdf", "blocked"))),
 			column: ColumnCheck, action: ActionAnswerChild},
@@ -275,6 +280,12 @@ func TestKanbanRequestColumns(t *testing.T) {
 			}
 			k := BuildKanban(in)
 			c, ok := cardOf(k, KindRequest, "acme", "r1")
+			if tt.byItem {
+				if ok || k.HiddenDone != 0 {
+					t.Fatalf("出さず、数えもしないはず: card = %+v hidden = %d", c, k.HiddenDone)
+				}
+				return
+			}
 			if tt.column == "" {
 				if ok || k.HiddenDone != 1 {
 					t.Fatalf("出さずに数えるはず: card = %+v hidden = %d", c, k.HiddenDone)
@@ -284,8 +295,8 @@ func TestKanbanRequestColumns(t *testing.T) {
 			if !ok {
 				t.Fatalf("カードが無い: %+v", k.Cards)
 			}
-			if c.Column != tt.column || c.Folded != tt.folded || c.Action != tt.action {
-				t.Errorf("column = %s folded = %v action = %q, want %s %v %q（reason: %s）", c.Column, c.Folded, c.Action, tt.column, tt.folded, tt.action, c.Reason)
+			if c.Column != tt.column || c.Folded || c.Action != tt.action {
+				t.Errorf("column = %s folded = %v action = %q, want %s %q（reason: %s）", c.Column, c.Folded, c.Action, tt.column, tt.action, c.Reason)
 			}
 			if c.Column == ColumnCheck && (c.Reason == "" || ActionLabel(c.Action) == "") {
 				t.Errorf("要確認のカードには理由とすることを出す: reason = %q action label = %q", c.Reason, ActionLabel(c.Action))
@@ -475,8 +486,8 @@ func TestKanbanWaitStopped(t *testing.T) {
 	}
 }
 
-// 紐づいた項目は、依頼のカードの中に出す。紐づけは、閉じた依頼と 7 日を過ぎた依頼も含めて、org の中で見る。
-// 閉じた依頼に紐づいた項目のうち、まだ何かが要るものだけ、項目のカードにする（決め 4）
+// 閉じた依頼に紐づいた項目は、まだ何かが要るものだけ、項目のカードにする（決め 4）。
+// 紐づけは、7 日を過ぎた依頼も含めて、org の中で見る
 func TestKanbanLinkedItems(t *testing.T) {
 	stillOpen := item("i4")
 	k := BuildKanban(KanbanInput{
@@ -496,9 +507,9 @@ func TestKanbanLinkedItems(t *testing.T) {
 		},
 		Now: boardNow,
 	})
-	for _, id := range []string{"i1", "i2", "i3"} {
+	for _, id := range []string{"i2", "i3"} {
 		if c, ok := cardOf(k, KindItem, "acme", id); ok {
-			t.Errorf("紐づいた項目 %s をカードにした: %+v", id, c)
+			t.Errorf("閉じた依頼の済んだ項目 %s をカードにした: %+v", id, c)
 		}
 	}
 	if c, ok := cardOf(k, KindItem, "acme", "i4"); !ok || c.Column != ColumnYourTurn {
@@ -511,8 +522,8 @@ func TestKanbanLinkedItems(t *testing.T) {
 	if c, ok := cardOf(k, KindItem, "kite", "i1"); !ok || c.Column != ColumnYourTurn {
 		t.Errorf("別の org の項目: %+v ok = %v", c, ok)
 	}
-	if c, ok := cardOf(k, KindRequest, "acme", "r1"); !ok || c.Column != ColumnYourTurn {
-		t.Errorf("r1: %+v ok = %v", c, ok)
+	if c, ok := cardOf(k, KindItem, "acme", "i1"); !ok || c.Column != ColumnYourTurn {
+		t.Errorf("終わっていない依頼に紐づいた項目: %+v ok = %v", c, ok)
 	}
 	// 7 日を過ぎた依頼だけを数える。その依頼に紐づいた項目は、別に数えない
 	if k.HiddenDone != 1 {
@@ -549,7 +560,7 @@ func TestKanbanOrder(t *testing.T) {
 		got = append(got, c.Column+":"+c.ID)
 	}
 	want := []string{
-		"your-turn:p0", "your-turn:rq", "your-turn:p2old", "your-turn:p2new", "your-turn:snz",
+		"your-turn:p0", "your-turn:ri", "your-turn:p2old", "your-turn:p2new", "your-turn:snz",
 		"check:acme", "check:q10m", "check:ng1h", "check:ng3h",
 		"working:w2", "working:w1",
 		"done:d1", "done:rd",
@@ -589,22 +600,12 @@ func TestKanbanRequestCardContents(t *testing.T) {
 	}
 }
 
-// カードの理由の 1 行には、止まっている子の名前と状態、届いていない件数、知らせた回数を入れる。取り下げた依頼には印を付ける
+// カードの理由の 1 行には、止まっている子の名前と状態を入れる。取り下げた依頼には印を付ける
 func TestKanbanReasons(t *testing.T) {
-	ng := func(id string) queue.Item {
-		return item(id, answered(before(time.Hour)), delivery(queue.DeliveryUndelivered, queue.NoticeUndelivered, before(time.Hour), 1))
-	}
 	k := BuildKanban(KanbanInput{
 		Requests: []RequestView{
 			reqView("blocked", request.StateWorking, before(time.Hour), kids(liveChild("acme-pdf", "blocked"))),
-			reqView("ng", request.StateWorking, before(time.Hour), linked(ng("i1"), ng("i2"))),
-			reqView("unread", request.StateWorking, before(time.Hour), linked(item("i3", answered(before(20*time.Minute)), delivery(queue.DeliveryAnnounced, queue.NoticeUnread, before(5*time.Minute), 2)))),
 			reqView("dropped", request.StateDropped, before(day)),
-			// 未配達の項目を最後に置く。最初に見つけた項目の すること を出す誤りでも、落ちるようにするため
-			reqView("mixed", request.StateWorking, before(time.Hour), linked(
-				item("i8", from("acme-agent-docs"), answered(before(10*time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(10*time.Minute), 0)),
-				item("i9", answered(before(10*time.Minute)), delivery(queue.DeliveryPending, queue.NoticeQueued, before(10*time.Minute), 0)),
-				ng("i7"))),
 		},
 		Now: boardNow,
 	})
@@ -614,16 +615,6 @@ func TestKanbanReasons(t *testing.T) {
 	}
 	if r := reason("blocked"); !strings.Contains(r, "acme-pdf") || !strings.Contains(r, "blocked") {
 		t.Errorf("blocked: %q", r)
-	}
-	if r := reason("ng"); !strings.Contains(r, "2 件") {
-		t.Errorf("ng: %q", r)
-	}
-	if r := reason("unread"); !strings.Contains(r, "2 回") {
-		t.Errorf("unread: %q", r)
-	}
-	// 届けが止まった項目が 3 件あっても、出している すること（送り直す）で片付くのは 1 件
-	if c, _ := cardOf(k, KindRequest, "acme", "mixed"); c.Action != ActionRedeliver || !strings.Contains(c.Reason, "（1 件）") {
-		t.Errorf("mixed: action = %q, reason = %q", c.Action, c.Reason)
 	}
 	if c, _ := cardOf(k, KindRequest, "acme", "dropped"); !c.Dropped {
 		t.Errorf("dropped: %+v", c)
@@ -758,11 +749,14 @@ func TestLoadKanbanReadsEachOrg(t *testing.T) {
 		"check request acme/" + rB.ID,
 		"check request inari111/" + rI.ID,
 		"working request acme/" + rC.ID,
+		"your-turn item acme/" + mine.ID,
 		"your-turn item blog/" + b1.ID,
-		"your-turn request acme/" + rA.ID,
 	}
 	if g := got(k); !slices.Equal(g, want) || k.HiddenDone != 1 || len(k.ChildErrors) != 0 {
 		t.Fatalf("all:\n got  %v hidden = %d errors = %v\n want %v", g, k.HiddenDone, k.ChildErrors, want)
+	}
+	if c, _ := cardOf(k, KindItem, "acme", mine.ID); c.RequestID != rA.ID {
+		t.Errorf("紐づいた項目の依頼: %+v", c)
 	}
 	if c, _ := cardOf(k, KindItem, "acme", ans.ID); c.Action != ActionResumeCommander {
 		t.Errorf("知らせる前のまま 10 分の回答: %+v", c)

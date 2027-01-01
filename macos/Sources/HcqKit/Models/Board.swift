@@ -59,13 +59,21 @@ public struct BoardCard: Decodable, Equatable, Sendable {
     public let waiting: [WaitingItem]
     public let children: [BoardChild]
     public let request: RequestView?
+    /// 項目が紐づいている依頼。無ければ空。
+    public let requestID: String
+    public let requestTitle: String
+    public let summary: String
+    /// AI の返事で変わった所。
+    public let update: String
     /// 画面で見分ける名前。並びの番号が要るので、BoardResponse を読むときに付ける。
     public internal(set) var key = ""
 
     enum CodingKeys: String, CodingKey {
         case kind, org, id, title, column, folded, reason, action
         case actionLabel = "action_label"
-        case at, priority, type, dropped, waiting, children, request
+        case at, priority, type, dropped, waiting, children, request, summary, update
+        case requestID = "request_id"
+        case requestTitle = "request_title"
     }
 
     public init(from decoder: Decoder) throws {
@@ -86,5 +94,68 @@ public struct BoardCard: Decodable, Equatable, Sendable {
         waiting = try c.value(.waiting, default: [])
         children = try c.value(.children, default: [])
         request = try c.decodeIfPresent(RequestView.self, forKey: .request)
+        requestID = try c.value(.requestID, default: "")
+        requestTitle = try c.value(.requestTitle, default: "")
+        summary = try c.value(.summary, default: "")
+        update = try c.value(.update, default: "")
+    }
+}
+
+/// 動いている子（internal/overview/kanban.go の CrewMember）。
+public struct CrewMember: Decodable, Equatable, Sendable {
+    public let org: String
+    public let name: String
+    public let status: String
+    /// 子が自分で報告した、いましていること。無ければ空。
+    public let activity: String
+    public let stopReason: String
+    public let requestTitle: String
+
+    enum CodingKeys: String, CodingKey {
+        case org, name, status, activity
+        case stopReason = "stop_reason"
+        case requestTitle = "request_title"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        org = try c.decode(String.self, forKey: .org)
+        name = try c.decode(String.self, forKey: .name)
+        status = try c.value(.status, default: "")
+        activity = try c.value(.activity, default: "")
+        stopReason = try c.value(.stopReason, default: "")
+        requestTitle = try c.value(.requestTitle, default: "")
+    }
+}
+
+/// 終わっていない依頼の進み具合（internal/web/board.go の boardProgress）。
+public struct BoardProgress: Decodable, Equatable, Sendable {
+    public let org: String
+    public let id: String
+    public let title: String
+    public let answered: Int
+    public let items: Int
+    public let planDone: Int
+    public let planTotal: Int
+    public let planNext: String
+    public var key: String { "\(org)/\(id)" }
+
+    enum CodingKeys: String, CodingKey {
+        case org, id, title, answered, items
+        case planDone = "plan_done"
+        case planTotal = "plan_total"
+        case planNext = "plan_next"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        org = try c.decode(String.self, forKey: .org)
+        id = try c.decode(String.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        answered = try c.value(.answered, default: 0)
+        items = try c.value(.items, default: 0)
+        planDone = try c.value(.planDone, default: 0)
+        planTotal = try c.value(.planTotal, default: 0)
+        planNext = try c.value(.planNext, default: "")
     }
 }

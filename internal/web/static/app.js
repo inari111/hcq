@@ -951,8 +951,6 @@ const COLUMNS = [
 ];
 // カードの種類を、カードの上の行に出す語（依頼と、待ち受けが動いていない org のカードには出さない。org のカードは題で分かる）
 const KINDS = { item: "項目", child: "子" };
-// 依頼のカードの すること が、紐づいた項目の届けに効くとき（依頼の 9）の、その届けの印
-const ACTION_NOTICES = { redeliver: "undelivered", "resume-commander": "queued" };
 // 依頼の詳細の状態の印に、ボードの列を出す。印の色は、進行中の表示上の状態と同じものを使う
 const COLUMN_VIEWS = { "your-turn": "your-turn", check: "stale", working: "working", done: "done" };
 
@@ -1186,7 +1184,7 @@ function renderBoard() {
       doneDropZone(box);
       box.append(el("p", { class: "drop-hint" }, "ここに落とすと、依頼を閉じて司令塔に知らせる"));
     }
-    for (const c of shown) box.append(cardEl(c));
+    for (const c of shown) box.append(cardEl(c, col === "your-turn" && c === shown[0]));
     if (folded.length) {
       box.append(el("button", { type: "button", class: "fold", "aria-expanded": String(st.foldOpen), onclick: toggleFold }, `${st.foldOpen ? "▼" : "▶"} 後回しにしたもの ${folded.length} 件`));
       if (st.foldOpen) for (const c of folded) box.append(cardEl(c));
@@ -1199,9 +1197,10 @@ function renderBoard() {
   revealSel(list, ".card.sel", st.sel);
 }
 
-// cardEl はカード 1 枚。上の行に org・種類・時刻、題、理由、すること、待っている項目、動いている子、プランの進み具合。
+// cardEl はカード 1 枚。上の行に org・種類・時刻、題、要約、変わった所、理由、すること、依頼の名前、動いている子、プランの進み具合。
+// 要約は、次に答えるカード（あなたの番の先頭）にだけ出す。全部に出すと、列が長くなって一覧できないため
 // 終わっていない依頼のカードには、マウスを乗せると出る「完了」ボタンを付け、完了の列へドラッグできるようにする
-function cardEl(c) {
+function cardEl(c, next = false) {
   const color = [...c.org].reduce((sum, ch) => ((sum * 31 + ch.codePointAt(0)) >>> 0), 0) % 5;
   const card = el("div", { class: `card${c.key === state.board.sel ? " sel" : ""}`, onclick: () => openCard(c.key) },
     el("div", { class: "meta" },
@@ -1210,12 +1209,13 @@ function cardEl(c) {
       c.dropped ? el("span", { class: "tag" }, "取り下げ") : null,
       c.at ? el("span", { class: "at" }, since(c.at)) : null),
     el("div", { class: "title" }, c.title));
-  if (c.reason) card.append(el("div", { class: `reason${c.column === "check" ? " ng" : ""}` }, c.reason));
+  if (next && c.summary) card.append(el("div", { class: "summary" }, c.summary));
+  // 変わった所を出すときは、返事が来たことも分かるので、理由（AI から返事が来た）を重ねない
+  if (c.update) card.append(el("div", { class: "update" }, c.update));
+  else if (c.reason) card.append(el("div", { class: `reason${c.column === "check" ? " ng" : ""}` }, c.reason));
   if (c.action_label) card.append(el("div", { class: "todo" }, `すること: ${c.action_label}`));
   if (c.kind === "item") card.append(el("div", { class: "sub" }, el("span", { class: `pri ${c.priority}` }, c.priority), ` ${c.type}`));
-  for (const w of c.waiting || []) {
-    card.append(el("div", { class: "sub waiting" }, el("span", { class: `pri ${w.priority}` }, w.priority), ` ${w.type} `, w.title, w.snoozed ? "（後回し）" : ""));
-  }
+  if (c.request_title) card.append(el("div", { class: "req" }, `依頼: ${c.request_title}`));
   const kids = (c.children || []).filter((k) => k.live);
   if (kids.length) card.append(el("div", { class: "kids" }, ...kids.map((k) => el("span", { class: `kid s-${k.status || "none"}` }, `${k.name || "名前の無い子"} ${k.status || "状態の報告なし"}`))));
   const p = c.request?.plan_progress;
@@ -1266,16 +1266,11 @@ function boardHead(c) {
     t ? el("p", { class: "actions" }, `Enter ${t.why}`) : null);
 }
 
-// requestTarget は、依頼の詳細で Enter を押したときに開く項目。あなたを待っている項目を先にし、無ければ、
-// 届けが止まっている項目（依頼の 9）を開く。依頼の詳細のキーでは、紐づいた項目を送り直せないため。
-// 閉じた依頼の すること は、依頼を閉じた知らせに効く（d）ので、項目は開かない
+// requestTarget は、依頼の詳細で Enter を押したときに開く、あなたを待っている項目。
+// 届けが止まっている項目は、自分のカードが要確認に出るので、そこから送り直す
 function requestTarget(c) {
   if (c?.kind !== "request") return null;
-  if (c.waiting?.length) return { org: c.org, id: c.waiting[0].id, why: "あなたを待っている項目を開く" };
-  if (["done", "dropped"].includes(c.request?.state)) return null;
-  const n = ACTION_NOTICES[c.action];
-  const it = n ? c.request?.linked_items.find((x) => x.notice === n) : null;
-  return it ? { org: it.org, id: it.id, why: "届けが止まっている項目を開く" } : null;
+  return c.waiting?.length ? { org: c.org, id: c.waiting[0].id, why: "あなたを待っている項目を開く" } : null;
 }
 
 // refreshBoardHead は、詳細の上の欄だけを描き直す。項目の詳細を描き直すと、書きかけのコメント欄が初めに戻るため

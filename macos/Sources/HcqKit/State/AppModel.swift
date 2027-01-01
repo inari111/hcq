@@ -283,6 +283,11 @@ public final class AppModel {
     }
 
     /// 一覧の並べ方（org 別 / 優先度順。app.js:191-199）。
+    public func openRequest(_ p: BoardProgress) async {
+        requests.select(p.key)
+        await setView(.requests)
+    }
+
     public func setGrouped(_ grouped: Bool) {
         queue.grouped = grouped
         defaults.set(grouped, forKey: Self.queueGroupedKey)

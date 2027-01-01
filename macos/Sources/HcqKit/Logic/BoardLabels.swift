@@ -44,9 +44,10 @@ public enum BoardLabels {
 
     // MARK: カード
 
-    /// カードの種類。依頼と、待ち受けが動いていない org のカードには出さない（app.js:952-953）。
+    /// カードの種類。待ち受けが動いていない org のカードは、題で分かるので出さない。
     public static func kind(_ c: BoardCard) -> String? {
         switch c.kind {
+        case "request": "依頼"
         case "item": "項目"
         case "child": "子"
         default: nil
@@ -70,6 +71,56 @@ public enum BoardLabels {
         return ("プラン \(p.done)/\(p.total)", p.done, p.total)
     }
 
+    /// 項目の種類を、あなたがすることの語にする。知らない種類は、そのまま出す。
+    public static func typeName(_ type: String) -> String {
+        switch type {
+        case "decision": "選ぶ"
+        case "review": "読んで承認"
+        case "commit": "承認"
+        case "user-action": "作業する"
+        case "blocked": "止まっている"
+        case "idea": "案"
+        case "fyi": "お知らせ"
+        default: type
+        }
+    }
+
+    public static func requestLine(_ c: BoardCard) -> String? { c.requestTitle.isEmpty ? nil : "依頼: \(c.requestTitle)" }
+
+    // MARK: 進行状況の欄
+
+    /// 子の状態と、子が自分で報告した文。文が無ければ状態だけにする。どこまで進んだかの記録は無いので、% は出さない。
+    public static func crew(_ m: CrewMember) -> (state: String, detail: String) {
+        let state = switch m.status {
+        case "working": "作業中"
+        case "blocked": m.stopReason.isEmpty ? "止まっている" : "止まっている: \(m.stopReason)"
+        case "error": "エラーで止まっている"
+        case "done", "idle": "次の指示を待っている"
+        case "": "状態の報告なし"
+        default: m.status
+        }
+        return (state, m.activity)
+    }
+
+    /// 進み具合の棒 1 本。
+    public struct Bar: Equatable, Sendable {
+        public let label: String
+        public let done: Int
+        public let total: Int
+    }
+
+    /// 計画の済んだ TODO と、回答した項目。無いほうは出さない。
+    public static func progressBars(_ p: BoardProgress) -> [Bar] {
+        [Bar(label: "計画", done: p.planDone, total: p.planTotal), Bar(label: "回答", done: p.answered, total: p.items)]
+            .filter { $0.total > 0 }
+    }
+
+    /// 計画の、次の作業。
+    public static func nextStep(_ p: BoardProgress) -> String? {
+        if p.planTotal == 0 { return p.items == 0 ? "項目も計画もまだ無い" : nil }
+        return p.planNext.isEmpty ? "計画の TODO は全部済み" : "次: \(p.planNext)"
+    }
+
     // MARK: 詳細
 
     /// 依頼の中で開いた項目から、依頼に戻るボタン（app.js:1262）。
@@ -77,8 +128,7 @@ public enum BoardLabels {
 
     /// Enter で開く項目の案内（app.js:1267、1273-1278）。
     public static func enterHint(_ c: BoardCard) -> String? {
-        guard BoardNav.requestTarget(c) != nil else { return nil }
-        return c.waiting.isEmpty ? "Enter 届けが止まっている項目を開く" : "Enter あなたを待っている項目を開く"
+        BoardNav.requestTarget(c) == nil ? nil : "Enter あなたを待っている項目を開く"
     }
 
     /// 子と、待ち受けが動いていない org のカードの詳細の文（app.js:1287-1298）。

@@ -59,7 +59,9 @@ private struct Harness {
         #expect(h.model.loaded)
         #expect(h.model.cards == h.board.value.cards)
         #expect(h.model.hiddenDone == h.board.value.hiddenDone)
-        #expect(h.model.selection == "request/acme/20261112-0845-01")
+        #expect(h.model.selection == "item/acme/20261112-0800-blog-01")
+        #expect(h.model.crew == h.board.value.crew)
+        #expect(h.model.progress == h.board.value.progress)
         #expect(!h.model.open)
 
         h.board.value = try JSONDecoder.hcq.decode(BoardResponse.self, from: Golden.body("board_rex_error"))
@@ -73,9 +75,10 @@ private struct Harness {
         #expect(h.model.selection == nil)
     }
 
+    /// 依頼に紐づいた項目（linked）は、自分のカードと、子が動いている依頼のカードの両方に出る
     nonisolated private static func waitingBoard(item: [String] = ["i1"], linked: [String]) -> BoardResponse {
-        makeBoardResponse(item.map { makeCardJSON($0, kind: "item", column: "your-turn") } + [
-            makeCardJSON("r1", column: "your-turn", extra: [
+        makeBoardResponse((item + linked).map { makeCardJSON($0, kind: "item", column: "your-turn") } + [
+            makeCardJSON("r1", column: "working", request: ["linked_items": linked.map { makeItemJSON(id: $0) }], extra: [
                 "waiting": linked.map { ["id": $0, "priority": "P2", "type": "decision", "title": "t-\($0)"] },
             ]),
         ])
@@ -94,8 +97,11 @@ private struct Harness {
         h.board.value = Self.waitingBoard(item: ["i1", "i2"], linked: ["l1", "l2"])
         await h.load()
         #expect(h.model.newItems == [key("l2"), key("i2")])
-        // 開いたカードの印だけが消え、読み直しても戻らない
+        // 依頼の詳細を見ただけでは、項目の印は消えない
         h.model.openCard("request/alpha/r1")
+        #expect(h.model.newItems == [key("l2"), key("i2")])
+        // 開いた項目の印だけが消え、読み直しても戻らない
+        h.model.openItem(key("l2"))
         #expect(h.model.newItems == [key("i2")])
         await h.load()
         #expect(h.model.newItems == [key("i2")])

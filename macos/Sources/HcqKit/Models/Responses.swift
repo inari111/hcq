@@ -45,12 +45,14 @@ public struct PlansResponse: Decodable, Equatable, Sendable {
 
 public struct BoardResponse: Decodable, Equatable, Sendable {
     public let cards: [BoardCard]
+    public let crew: [CrewMember]
+    public let progress: [BoardProgress]
     public let hiddenDone: Int
     /// 子を読めなかった org と、その理由。
     public let childErrors: [String: String]
 
     enum CodingKeys: String, CodingKey {
-        case cards
+        case cards, crew, progress
         case hiddenDone = "hidden_done"
         case childErrors = "child_errors"
     }
@@ -58,6 +60,9 @@ public struct BoardResponse: Decodable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         cards = BoardNav.keyed(try c.value(.cards, default: []))
+        // 前の版の hcq は、この 2 つを返さない
+        crew = try c.value(.crew, default: [])
+        progress = try c.value(.progress, default: [])
         hiddenDone = try c.decode(Int.self, forKey: .hiddenDone)
         childErrors = try c.value(.childErrors, default: [:])
     }
