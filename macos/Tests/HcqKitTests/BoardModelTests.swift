@@ -73,6 +73,54 @@ private struct Harness {
         #expect(h.model.selection == nil)
     }
 
+    nonisolated private static func waitingBoard(item: [String] = ["i1"], linked: [String]) -> BoardResponse {
+        makeBoardResponse(item.map { makeCardJSON($0, kind: "item", column: "your-turn") } + [
+            makeCardJSON("r1", column: "your-turn", extra: [
+                "waiting": linked.map { ["id": $0, "priority": "P2", "type": "decision", "title": "t-\($0)"] },
+            ]),
+        ])
+    }
+
+    @Test func boardMarksNewLinkedItems() async {
+        let h = Harness()
+        h.board.value = Self.waitingBoard(linked: ["l1"])
+        await h.load()
+        // 開いたときからあるものは、新しくない
+        #expect(h.model.newItems.isEmpty)
+        h.board.value = Self.waitingBoard(linked: ["l1", "l2"])
+        await h.load()
+        #expect(h.model.newItems == [key("l2")])
+        // 見ないうちに次の読み直しが来ても、印は残る。紐づいていない項目にも付く
+        h.board.value = Self.waitingBoard(item: ["i1", "i2"], linked: ["l1", "l2"])
+        await h.load()
+        #expect(h.model.newItems == [key("l2"), key("i2")])
+        // 開いたカードの印だけが消え、読み直しても戻らない
+        h.model.openCard("request/alpha/r1")
+        #expect(h.model.newItems == [key("i2")])
+        await h.load()
+        #expect(h.model.newItems == [key("i2")])
+        // あなたの番でなくなった項目の印は残さない
+        h.board.value = Self.waitingBoard(linked: ["l1", "l2"])
+        await h.load()
+        #expect(h.model.newItems.isEmpty)
+    }
+
+    // 絞る org を変えて増えた項目は、新しく来たものではない。つなぎ直すあいだに来た項目には、印を付ける
+    @Test func newMarksSurviveReconnectButNotOrgChange() async {
+        let h = Harness()
+        h.board.value = Self.waitingBoard(linked: ["l1"])
+        await h.load()
+        h.model.forget()
+        h.board.value = Self.waitingBoard(linked: ["l1", "l2"])
+        h.current.value = scope(generation: 2)
+        await h.load()
+        #expect(h.model.newItems == [key("l2")])
+        h.board.value = Self.waitingBoard(item: ["i1", "i9"], linked: ["l1", "l2"])
+        h.current.value = scope(org: "alpha", generation: 2)
+        await h.load()
+        #expect(h.model.newItems.isEmpty)
+    }
+
     @Test func asksForScopeOrg() async {
         let h = Harness()
         let asked = Box<[String?]>([])

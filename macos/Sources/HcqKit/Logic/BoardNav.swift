@@ -126,6 +126,15 @@ public enum BoardNav {
         Int(org.unicodeScalars.reduce(UInt32(0)) { $0 &* 31 &+ $1.value } % 5)
     }
 
-    /// 表示のボタンに出す件数（app.js:595）。
-    public static func yourTurnCount(_ cards: [BoardCard]) -> Int { column(cards, .yourTurn, foldOpen: false).count }
+    /// 表示のボタンと「あなたの番」の見出しに出す件数。後回しを除いた、あなたを待っている項目の数。
+    /// カードの枚数（app.js:595）で数えると、依頼に紐づいた項目が増えても変わらず、新しく来たことに気づけない。
+    public static func yourTurnCount(_ cards: [BoardCard]) -> Int {
+        column(cards, .yourTurn, foldOpen: false).reduce(0) { $0 + max(1, $1.waiting.count { !$0.snoozed }) }
+    }
+
+    /// カードに出ている、あなたを待っている項目。依頼のカードなら、紐づいた項目。
+    public static func waitingItems(_ c: BoardCard) -> [ItemKey] {
+        if c.kind == "item" { return c.column == BoardColumnID.yourTurn.rawValue ? [ItemKey(org: c.org, id: c.id)] : [] }
+        return c.waiting.map { ItemKey(org: c.org, id: $0.id) }
+    }
 }

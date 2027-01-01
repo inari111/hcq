@@ -26,6 +26,10 @@ public final class BoardModel {
     public private(set) var openedItem: ItemKey?
     /// 畳んだ後回しを開いているか
     public private(set) var foldOpen = false
+    /// ボードを読み始めてから来て、まだカードを開いていない項目。画面が「新しい」の印を付ける
+    public private(set) var newItems: Set<ItemKey> = []
+    /// 前に読んだときに、あなたを待っていた項目と、そのときに絞っていた org。つながりが切れても残す。切れているあいだに来た項目にも印を付けるため。
+    private var known: (org: String?, items: Set<ItemKey>)?
     /// ドラッグしているカードの key
     public private(set) var dragging: String?
 
@@ -68,7 +72,7 @@ public final class BoardModel {
         guard gate.finish(ticket, current: Self.contentScope(currentScope())) else { return }
         switch result {
         case .success(let data):
-            if dragging == nil { apply(data) } else { held = (Self.contentScope(scope), data) }
+            if dragging == nil { apply(data, org: scope.org) } else { held = (Self.contentScope(scope), data) }
         case .failure(let e):
             if case .forbidden = e { onForbidden?() }
             if case .notFound = e {
@@ -91,10 +95,28 @@ public final class BoardModel {
         LoadGate.Scope(generation: s.generation, org: s.org, view: .board, showAll: false)
     }
 
-    private func apply(_ data: BoardResponse) {
+    /// 前に読んだときに無かった項目に、印を付ける。絞る org を変えたときは、増えた項目も前からあるものなので付けない。
+    private func markNew(_ cards: [BoardCard], org: String?) {
+        let now = Set(cards.flatMap(BoardNav.waitingItems))
+        if let known, known.org == org {
+            newItems = newItems.union(now.subtracting(known.items)).intersection(now)
+        } else {
+            newItems = []
+        }
+        known = (org, now)
+    }
+
+    /// カードを開いたら、そのカードの印を消す。
+    private func markSeen() {
+        guard open, let c = selected else { return }
+        newItems.subtract(BoardNav.waitingItems(c))
+    }
+
+    private func apply(_ data: BoardResponse, org: String?) {
         let row = BoardNav.row(of: selection, cards: cards, foldOpen: foldOpen)
         update {
             cards = data.cards
+            markNew(cards, org: org)
             hiddenDone = data.hiddenDone
             childErrors = data.childErrors
             loadError = nil
@@ -152,6 +174,7 @@ public final class BoardModel {
         update {
             selection = key
             openedItem = nil
+            markSeen()
         }
     }
 
@@ -170,6 +193,7 @@ public final class BoardModel {
             selection = key
             openedItem = nil
             open = true
+            markSeen()
         }
     }
 
@@ -179,6 +203,7 @@ public final class BoardModel {
         update {
             openedItem = item
             open = true
+            markSeen()
         }
     }
 
@@ -188,7 +213,10 @@ public final class BoardModel {
         if open {
             if openedItem == nil, let target = BoardNav.requestTarget(c) { openItem(target) }
         } else {
-            update { open = true }
+            update {
+                open = true
+                markSeen()
+            }
         }
     }
 
@@ -233,7 +261,7 @@ public final class BoardModel {
         dragging = nil
         guard let h = held else { return }
         held = nil
-        if h.scope == Self.contentScope(currentScope()) { apply(h.data) }
+        if h.scope == Self.contentScope(currentScope()) { apply(h.data, org: h.scope.org) }
     }
 
     /// 完了の列に落とした。まだ閉じられるカードなら返す。画面は、`x` と同じ確認を出す（app.js:1162-1169）。

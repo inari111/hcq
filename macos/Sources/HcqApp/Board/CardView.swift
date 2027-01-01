@@ -35,9 +35,12 @@ struct CardView: View {
             }
             if card.kind == "item" { priorityLine(card.priority, " \(card.type)", Tint.muted) }
             ForEach(Array(card.waiting.enumerated()), id: \.offset) { _, w in
-                priorityLine(w.priority, " \(w.type) \(w.title)\(w.snoozed ? "（後回し）" : "")", nil)
-                    .padding(.leading, 8)
-                    .overlay(alignment: .leading) { Rectangle().fill(Tint.border).frame(width: 2) }
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    priorityLine(w.priority, " \(w.type) \(w.title)\(w.snoozed ? "（後回し）" : "")", nil)
+                    newTag(w.id)
+                }
+                .padding(.leading, 8)
+                .overlay(alignment: .leading) { Rectangle().fill(Tint.border).frame(width: 2) }
             }
             children
             plan
@@ -72,12 +75,21 @@ struct CardView: View {
             Text(verbatim: card.org).bold().lineLimit(1)
             if let kind = BoardLabels.kind(card) { Text(verbatim: kind) }
             if card.dropped { Tag(text: "取り下げ") }
+            if card.kind == "item" { newTag(card.id) }
             Spacer(minLength: 0)
             // 「完了」ボタンは、時刻の上に重ねて出す
             if let at = card.at { Text(verbatim: RequestLabels.since(at, now: now)).lineLimit(1).fixedSize() }
         }
         .font(.caption)
         .foregroundStyle(Tint.muted)
+    }
+
+    /// ボードを開いているあいだに来て、まだ開いていない項目の印。
+    @ViewBuilder
+    private func newTag(_ id: String) -> some View {
+        if env.app.board.newItems.contains(ItemKey(org: card.org, id: id)) {
+            Tag(text: "新しい", kind: .accent).fixedSize()
+        }
     }
 
     private func priorityLine(_ priority: String, _ rest: String, _ style: Tint?) -> some View {
