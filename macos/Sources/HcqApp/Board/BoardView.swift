@@ -1,47 +1,45 @@
 import HcqKit
 import SwiftUI
 
-/// ボードの表示。4 つの列を横に並べ、カードを開いたときだけ、右に詳細を出す（app.js:990-999、app.css の main.board-view）。
+/// ボードの表示。左に進行状況の欄、その右に 4 つの列を並べ、カードを開いたときだけ、右に詳細を出す（app.js:990-999）。
 struct BoardView: View {
     @Environment(AppEnvironment.self) private var env
 
     var body: some View {
         let board = env.app.board
         GeometryReader { geometry in
+            let card = board.open ? board.selected : nil
+            let detail = card == nil ? 0 : max(340, geometry.size.width * 0.36)
             // 詳細を開け閉めしても、列の側のスクロールの位置を保つ。そのため、列の側は条件の外に置く
             HStack(spacing: 0) {
+                if board.loaded, board.loadError == nil, BoardNav.showsSide(width: geometry.size.width, detail: detail) {
+                    BoardSideView().frame(width: BoardNav.sideWidth)
+                }
                 BoardColumns()
                     .frame(maxWidth: .infinity)
-                if board.open, let card = board.selected {
+                if let card {
                     Divider()
                     BoardDetailView(card: card)
-                        .frame(width: max(340, geometry.size.width * 0.36))
+                        .frame(width: detail)
                 }
             }
         }
     }
 }
 
-/// 4 つの列。
+/// 4 つの列。列ごとに縦にスクロールする。まとめてスクロールすると、長い列を読むあいだに、ほかの列が見えなくなるため。
 private struct BoardColumns: View {
-    /// 選んだカードが見えるように動かすのは、これが変わったときだけ。読み直しだけでは動かさない（app.js:240-250、設計 8.7）。
-    private struct RevealKey: Equatable {
-        let org: String?
-        let selection: String?
-        let foldOpen: Bool
-        let open: Bool
-    }
-
     @Environment(AppEnvironment.self) private var env
-    @State private var revealed: RevealKey?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var frames = CardFrames()
+    @State private var flights: [Flight] = []
 
-    private static let spacing: CGFloat = 19
-    private static let padding: CGFloat = 22
+    private static let spacing: CGFloat = 14
+    private static let padding: CGFloat = 18
     private static let minColumnWidth: CGFloat = 210
 
     var body: some View {
         let board = env.app.board
-        let key = RevealKey(org: env.app.org, selection: board.selection, foldOpen: board.foldOpen, open: board.open)
         Group {
             if let error = board.loadError {
                 message(error)
@@ -50,19 +48,23 @@ private struct BoardColumns: View {
             } else {
                 GeometryReader { geometry in
                     ScrollViewReader { proxy in
-                        ScrollView([.horizontal, .vertical]) {
-                            columns(board, in: geometry.size)
-                        }
-                        .onChange(of: key, initial: true) { reveal(key, proxy) }
-                        .onChange(of: board.cards.map(\.key)) { reveal(key, proxy) }
+                        ScrollView(.horizontal) { columns(in: geometry.size) }
+                            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                            .onChange(of: board.selected?.column, initial: true) { _, col in
+                                if let col { proxy.scrollTo(col) }
+                            }
                     }
                 }
+                .coordinateSpace(.named(CardFrames.space))
+                .overlay(alignment: .topLeading) { flightLayer }
+                .clipped()
+                .onChange(of: board.cards) { old, new in fly(from: old, to: new) }
             }
         }
         .background(Tint.card)
     }
 
-    private func columns(_ board: BoardModel, in size: CGSize) -> some View {
+    private func columns(in size: CGSize) -> some View {
         let ids = BoardColumnID.allCases
         let free = size.width - Self.padding * 2 - Self.spacing * CGFloat(ids.count - 1)
         let width = max(Self.minColumnWidth, free / CGFloat(ids.count))
@@ -70,22 +72,44 @@ private struct BoardColumns: View {
         let now = Date.now
         return HStack(alignment: .top, spacing: Self.spacing) {
             ForEach(ids, id: \.self) { col in
-                BoardColumnView(column: col, now: now)
+                BoardColumnView(column: col, now: now, frames: frames, flying: Set(flights.map(\.id)))
                     .frame(width: width)
-                    .frame(maxHeight: .infinity, alignment: .top)
+                    .id(col.rawValue)
             }
         }
         .padding(Self.padding)
-        // 列の高さを、いちばん長い列か画面の下までそろえる。短い完了の列でも、広い範囲に落とせるようにするため
-        .frame(minHeight: size.height, alignment: .top)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(height: size.height)
     }
 
-    private func reveal(_ key: RevealKey, _ proxy: ScrollViewProxy) {
-        guard key != revealed, let sel = key.selection, env.app.board.cards.contains(where: { $0.key == sel }) else { return }
-        revealed = key
-        // 詳細を開け閉めすると列の幅とカードの高さが変わるので、並べ直したあとに動かす
-        Task { proxy.scrollTo(sel) }
+    // MARK: 列を移る動き
+
+    /// 前の場所から今の場所へ飛ぶカード。列はそれぞれ自分の範囲で切れるので、列の上に重ねて描く。
+    private struct Flight: Identifiable {
+        let card: BoardCard
+        let from: CGRect
+        let to: CGRect
+        var id: String { card.key }
+    }
+
+    private var flightLayer: some View {
+        ForEach(flights) { f in
+            FlyingCard(card: f.card, from: f.from, to: f.to) { flights.removeAll { $0.id == f.id } }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func fly(from old: [BoardCard], to new: [BoardCard]) {
+        guard !reduceMotion else { return }
+        let start = BoardNav.moved(from: old, to: new).compactMap { key in frames.rects[key].map { (key, $0) } }
+        guard !start.isEmpty else { return }
+        // 今の場所は、並べ直したあとに決まる
+        Task {
+            flights = start.compactMap { key, from in
+                guard let card = new.first(where: { $0.key == key }), let to = frames.rects[key], to != from else { return nil }
+                return Flight(card: card, from: from, to: to)
+            }
+        }
     }
 
     private func message(_ text: String) -> some View {
@@ -93,6 +117,34 @@ private struct BoardColumns: View {
             .foregroundStyle(Tint.muted)
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// カードが今ある場所。スクロールのたびに変わるので、画面を描き直さないよう、監視されない入れ物に置く。
+@MainActor
+final class CardFrames {
+    nonisolated static let space = "board"
+    var rects: [String: CGRect] = [:]
+}
+
+/// 列を移るあいだだけ出す、カードの絵。
+private struct FlyingCard: View {
+    let card: BoardCard
+    let from: CGRect
+    let to: CGRect
+    let finished: () -> Void
+    @State private var arrived = false
+
+    var body: some View {
+        let rect = arrived ? to : from
+        CardView(card: card, now: .now, selected: false, dragged: false)
+            .frame(width: rect.width)
+            .shadow(color: .black.opacity(0.25), radius: 12, y: 6)
+            .rotationEffect(.degrees(arrived ? 0 : -2))
+            .offset(x: rect.minX, y: rect.minY)
+            .onAppear {
+                withAnimation(.smooth(duration: 0.6)) { arrived = true } completion: { finished() }
+            }
     }
 }
 

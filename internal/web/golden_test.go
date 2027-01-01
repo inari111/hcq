@@ -235,6 +235,8 @@ func newGoldenScene(t *testing.T) *goldenScene {
 		rex.ClaudeTab("beta-commander", "block:c", "idle", reportedAt),
 		rex.ClaudeTab("beta-logger", "block:l", "working", reportedAt),
 		rex.ClaudeTab("beta-forgot", "block:f", "done", reportedAt),
+		{Name: "beta-ask", Panes: []rex.FakePane{{Block: "block:a", Records: []rex.Record{{App: rex.AppClaude, State: "blocked",
+			Kind: "question", Msg: "どちらの形式にしますか", UpdatedAt: reportedAt}}}}},
 	}}}}}
 
 	fake.Terminals = []hc.Terminal{

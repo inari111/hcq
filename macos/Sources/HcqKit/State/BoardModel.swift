@@ -13,6 +13,10 @@ public final class BoardModel {
     var onShownItemChange: (@MainActor (ItemKey?) -> Void)?
 
     public private(set) var cards: [BoardCard] = []
+    /// 動いている子
+    public private(set) var crew: [CrewMember] = []
+    /// 終わっていない依頼の進み具合
+    public private(set) var progress: [BoardProgress] = []
     public private(set) var hiddenDone = 0
     public private(set) var childErrors: [String: String] = [:]
     /// ボードの代わりに出す文。ボードを出すもとが無い構成のとき（設計 7.2）
@@ -97,7 +101,7 @@ public final class BoardModel {
 
     /// 前に読んだときに無かった項目に、印を付ける。絞る org を変えたときは、増えた項目も前からあるものなので付けない。
     private func markNew(_ cards: [BoardCard], org: String?) {
-        let now = Set(cards.flatMap(BoardNav.waitingItems))
+        let now = Set(cards.compactMap(BoardNav.waitingItem))
         if let known, known.org == org {
             newItems = newItems.union(now.subtracting(known.items)).intersection(now)
         } else {
@@ -106,10 +110,9 @@ public final class BoardModel {
         known = (org, now)
     }
 
-    /// カードを開いたら、そのカードの印を消す。
+    /// 詳細に出した項目の印を消す。
     private func markSeen() {
-        guard open, let c = selected else { return }
-        newItems.subtract(BoardNav.waitingItems(c))
+        if let item = shownItem { newItems.remove(item) }
     }
 
     private func apply(_ data: BoardResponse, org: String?) {
@@ -117,6 +120,8 @@ public final class BoardModel {
         update {
             cards = data.cards
             markNew(cards, org: org)
+            crew = data.crew
+            progress = data.progress
             hiddenDone = data.hiddenDone
             childErrors = data.childErrors
             loadError = nil
@@ -152,6 +157,8 @@ public final class BoardModel {
 
     private func clear() {
         cards = []
+        crew = []
+        progress = []
         hiddenDone = 0
         childErrors = [:]
         dragging = nil

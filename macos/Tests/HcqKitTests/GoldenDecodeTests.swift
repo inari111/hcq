@@ -68,12 +68,26 @@ import Testing
     @Test func board() throws {
         let b = try decode(BoardResponse.self, "board")
         #expect(b.cards.contains { $0.folded })
-        let card = try #require(b.cards.first { $0.request != nil })
+        let card = try #require(b.cards.first { $0.request?.children.isEmpty == false })
         let terminals: [Terminal] = try #require(card.request).children
         let children: [BoardChild] = card.children
         #expect(!terminals.isEmpty)
         #expect(!children.isEmpty)
         #expect(b.cards.contains { !$0.folded })
+        let item = try #require(b.cards.first { $0.title == "記事 API の移行方式" })
+        #expect(item.requestTitle == "記事 API の移行")
+        #expect(item.summary == "旧 API の利用者は 3 社")
+        #expect(item.update == "要約を直した")
+        let asking = try #require(b.crew.first)
+        #expect(asking.name == "beta-ask")
+        #expect(asking.stopReason == "質問への答えを待っている")
+        #expect(asking.activity == "どちらの形式にしますか")
+        let progress = try #require(b.progress.first { $0.title == "記事 API の移行" })
+        #expect(progress.answered == 0)
+        #expect(progress.items == 1)
+        #expect(progress.planDone == 1)
+        #expect(progress.planTotal == 2)
+        #expect(progress.planNext == "段階 2 両方に書く")
     }
 
     // Rex で動く org の応答の形。キーの綴りが変わると、ここで読めなくなる

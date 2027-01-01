@@ -251,3 +251,20 @@ func (s *Store) AgentReply(id string, in ReplyInput) (Item, error) {
 	}, func() error { return s.appendThread(id, e) })
 	return out, err
 }
+
+var changedNames = map[string]string{
+	"summary": "要約", "options": "選択肢", "recommend": "推奨", "body": "本文", "evidence": "証跡", "links": "リンク",
+}
+
+// ChangedLabel は AI の返事で直した項目を日本語でつなぐ
+func ChangedLabel(changed []string) string {
+	var out []string
+	for _, c := range changed {
+		if n, ok := changedNames[c]; ok {
+			out = append(out, n)
+		} else {
+			out = append(out, c)
+		}
+	}
+	return strings.Join(out, "・")
+}

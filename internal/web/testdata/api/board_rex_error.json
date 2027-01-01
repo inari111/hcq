@@ -42,7 +42,17 @@
     "child_errors": {
       "beta": "サーバーにつながらない"
     },
-    "hidden_done": 0
+    "crew": [],
+    "hidden_done": 0,
+    "progress": [
+      {
+        "answered": 0,
+        "id": "20261112-0900-01",
+        "items": 0,
+        "org": "beta",
+        "title": "ログ基盤の整理"
+      }
+    ]
   },
   "content_type": "application/json; charset=utf-8",
   "status": 200

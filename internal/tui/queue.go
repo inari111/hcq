@@ -477,7 +477,7 @@ func (m Model) detailView(w, h int) string {
 			}
 			head := fmt.Sprintf("%s  %s", who, e.At.Local().Format("01/02 15:04"))
 			if len(e.Changed) > 0 {
-				head += "（" + changedLabel(e.Changed) + "を直した）"
+				head += "（" + queue.ChangedLabel(e.Changed) + "を直した）"
 			}
 			add("  " + stMuted.Render(head))
 			add(indent(e.Text, "    "))
@@ -547,23 +547,6 @@ func (m Model) window(blocks []string, h int) string {
 	start := scrollStart(m.scroll, len(lines), h)
 	end := min(len(lines), start+h)
 	return strings.Join(lines[start:end], "\n")
-}
-
-var changedNames = map[string]string{
-	"summary": "要約", "options": "選択肢", "recommend": "推奨", "body": "本文", "evidence": "証跡", "links": "リンク",
-}
-
-// changedLabel は AI の返事で直した項目を日本語でつなぐ
-func changedLabel(changed []string) string {
-	var out []string
-	for _, c := range changed {
-		if n, ok := changedNames[c]; ok {
-			out = append(out, n)
-		} else {
-			out = append(out, c)
-		}
-	}
-	return strings.Join(out, "・")
 }
 
 // indent は各行の頭に prefix を付ける

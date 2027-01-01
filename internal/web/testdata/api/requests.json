@@ -283,6 +283,22 @@
         "state": "live",
         "status": "done",
         "status_ms": 1794441480000
+      },
+      {
+        "address": "block:a",
+        "agent": "claude-code",
+        "name": "beta-ask",
+        "rex": {
+          "block": "block:a",
+          "capture": "rex capture -s beta -w beta-ask --trim",
+          "session": "beta",
+          "tab": "beta-ask"
+        },
+        "state": "live",
+        "status": "blocked",
+        "status_ms": 1794441480000,
+        "stop_kind": "question",
+        "title": "どちらの形式にしますか"
       }
     ]
   },

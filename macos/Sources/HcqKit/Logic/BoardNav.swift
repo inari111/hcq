@@ -94,16 +94,10 @@ public enum BoardNav {
         return ((cs.isEmpty ? firstCard(cards, foldOpen: false) : cs[min(row, cs.count - 1)])?.key, true)
     }
 
-    /// 依頼の「すること」が、紐づいた項目の届けに効くときの、その届けの印（app.js:954-955）。
-    private static let actionNotices = ["redeliver": "undelivered", "resume-commander": "queued"]
-
-    /// 依頼の詳細で Enter を押したときに開く項目（app.js:1268-1279）。あなたを待っている項目を先にし、無ければ、
-    /// 届けが止まっている項目。閉じた依頼の「すること」は、閉じた知らせに効く（d）ので、項目は開かない。
+    /// 依頼の詳細で Enter を押したときに開く、あなたを待っている項目（app.js の requestTarget）。
     public static func requestTarget(_ c: BoardCard) -> ItemKey? {
-        guard c.kind == "request" else { return nil }
-        if let w = c.waiting.first { return ItemKey(org: c.org, id: w.id) }
-        guard let r = c.request, !r.isClosed, let notice = actionNotices[c.action] else { return nil }
-        return r.linkedItems.first { $0.notice == notice }?.key
+        guard c.kind == "request", let w = c.waiting.first else { return nil }
+        return ItemKey(org: c.org, id: w.id)
     }
 
     /// 完了にできるのは、終わっていない依頼のカードだけ（app.js:1131-1133）。
@@ -126,15 +120,29 @@ public enum BoardNav {
         Int(org.unicodeScalars.reduce(UInt32(0)) { $0 &* 31 &+ $1.value } % 5)
     }
 
-    /// 表示のボタンと「あなたの番」の見出しに出す件数。後回しを除いた、あなたを待っている項目の数。
-    /// カードの枚数（app.js:595）で数えると、依頼に紐づいた項目が増えても変わらず、新しく来たことに気づけない。
-    public static func yourTurnCount(_ cards: [BoardCard]) -> Int {
-        column(cards, .yourTurn, foldOpen: false).reduce(0) { $0 + max(1, $1.waiting.count { !$0.snoozed }) }
+    /// 表示のボタンに出す件数。「あなたの番」に見えているカードの枚数（app.js:595）。
+    public static func yourTurnCount(_ cards: [BoardCard]) -> Int { column(cards, .yourTurn, foldOpen: false).count }
+
+    /// カードが、あなたを待っている項目のものなら、その項目。
+    static func waitingItem(_ c: BoardCard) -> ItemKey? {
+        c.kind == "item" && c.column == BoardColumnID.yourTurn.rawValue ? ItemKey(org: c.org, id: c.id) : nil
     }
 
-    /// カードに出ている、あなたを待っている項目。依頼のカードなら、紐づいた項目。
-    public static func waitingItems(_ c: BoardCard) -> [ItemKey] {
-        if c.kind == "item" { return c.column == BoardColumnID.yourTurn.rawValue ? [ItemKey(org: c.org, id: c.id)] : [] }
-        return c.waiting.map { ItemKey(org: c.org, id: $0.id) }
+    /// カードに出す要約。次に答えるカード（あなたの番の先頭）にだけ出す。
+    public static func summary(_ c: BoardCard, in cards: [BoardCard]) -> String? {
+        guard !c.summary.isEmpty, c.key == column(cards, .yourTurn, foldOpen: false).first?.key else { return nil }
+        return c.summary
     }
+
+    /// 列が変わったカードの key。画面が、前の場所から今の場所へ動かす。
+    public static func moved(from old: [BoardCard], to new: [BoardCard]) -> [String] {
+        let columns = Dictionary(old.map { ($0.key, $0.column) }) { first, _ in first }
+        return new.filter { c in columns[c.key].map { $0 != c.column } ?? false }.map(\.key)
+    }
+
+    /// 進行状況の欄の幅。
+    public static let sideWidth: Double = 290
+
+    /// 進行状況の欄を出すか。`detail` は、開いている詳細の幅。残りに列が 3 つ入らないほど狭ければ出さない。
+    public static func showsSide(width: Double, detail: Double) -> Bool { width - detail - sideWidth >= 680 }
 }

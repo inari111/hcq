@@ -167,7 +167,9 @@ main.board-view.board-open #detail { display: block; border-left: 1px solid var(
 .card .org { color: var(--tone); }
 .card > * + div { margin-top: .38rem; }
 .card .todo { padding: .35rem .55rem; background: var(--card); border-radius: 6px; }
-.card .waiting { border-left: 2px solid var(--border); padding-left: .5rem; }
+.card .summary { white-space: pre-line; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; font-size: .88rem; }
+.card .update { color: var(--accent); font-size: .85rem; overflow-wrap: anywhere; }
+.card .req { color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .meta .at { margin-left: auto; white-space: nowrap; }
 .card .title { font-weight: 600; overflow-wrap: anywhere; }
 .col-done .card .title { font-weight: 400; color: var(--muted); }
@@ -175,7 +177,6 @@ main.board-view.board-open #detail { display: block; border-left: 1px solid var(
 .card .reason.ng { color: var(--ng-fg); }
 .card .todo, .board-head .todo { font-size: .85rem; }
 .card .sub { color: var(--muted); font-size: .8rem; overflow-wrap: anywhere; }
-.card .sub.waiting { color: var(--fg); }
 .kids { display: flex; flex-wrap: wrap; gap: .1rem .8rem; color: var(--muted); font-size: .8rem; }
 .kid::before { content: ""; display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--muted); margin-right: .3rem; }
 .kid.s-working::before { background: var(--ok-fg); }

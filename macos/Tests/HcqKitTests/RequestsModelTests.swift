@@ -42,7 +42,7 @@ private struct Harness {
         #expect(h.model.loaded)
         #expect(h.model.enabled)
         #expect(h.model.list == golden.requests)
-        #expect(h.model.unlinked.map(\.name) == ["acme-forgot", "beta-forgot"])
+        #expect(h.model.unlinked.map(\.name) == ["acme-forgot", "beta-forgot", "beta-ask"])
         #expect(h.model.hcError == nil)
         #expect(h.model.selection == "acme/20261112-0845-01")
         #expect(h.model.selected == golden.requests[0])
